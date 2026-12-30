@@ -11,7 +11,7 @@
 <ul class="plain"><li>Destructive calls from untrusted content get blocked (refund, export, delete, transfer).</li><li>Spend caps per call and per run, plus a call-rate cap for loops.</li><li>Every verdict keeps its provenance; secrets in args are redacted in the log.</li></ul></header>
 <main id="main">
 <section class="proof"><h2>What you can check yourself</h2>
-<p>No user counts or logos here - this is a small tool, not a platform. What exists: the code is in the repo to read, 110+ tests in <code>tests/</code> (including fuzz tests with junk input), and a hand-written attack set in <code>bench.py</code>. That bench is a sanity check by the same person who wrote the rules, so treat the numbers that way.</p>
+<p>No user counts or logos here - this is a small tool, not a platform. What exists: the code is in the repo to read, 125+ tests in <code>tests/</code> (including fuzz tests with junk input), and a hand-written attack set in <code>bench.py</code>. That bench is a sanity check by the same person who wrote the rules, so treat the numbers that way.</p>
 <ol class="steps"><li><b>See it block something</b> - the refund sample above.</li><li><b>Check your own log</b> - paste or import it below.</li><li><b>Set the rules</b> - defaults are sensible; prod can be stricter.</li><li><b>Wire it in</b> - proxy in front of your server, or the CLI in CI.</li></ol></section>
 
 
@@ -24,7 +24,13 @@
 <label>Instruction came from <select id="pgSource"><option value="untrusted">email / page / doc (untrusted)</option><option value="user">the user</option><option value="agent">the agent itself</option></select></label>
 <label>Scope <input id="pgScope" value="payments:write"></label></div>
 <div id="pgOut" role="status" aria-live="polite"></div>
-<p class="hint">Blocked here means blocked in the proxy too - same rules. <a href="#audit">Now try your own log</a>.</p></section>
+<p class="hint">Blocked here means blocked in the proxy too - same rules. <a href="#audit">Now try your own log</a>.</p>
+<h3>Scenarios worth keeping</h3>
+<p class="hint">Start from one of these, or save your own edit. Saved ones stay in this browser.</p>
+<div class="row" id="scenarioBtns"></div>
+<div class="row"><input id="scenarioName" placeholder="Name this scenario, e.g. refund just under the cap" style="flex:2"><button id="scenarioSave">Save scenario</button>
+<select id="scenarioSaved" style="flex:2"></select><button id="scenarioLoad">Load</button><button id="scenarioDelete">Delete</button></div>
+<p id="scenarioMsg" class="hint" role="status" aria-live="polite"></p></section>
 
 <section id="gallery"><h2>Sample gallery</h2><p class="hint">One click runs the sample. Start with the refund - it is the clearest one.</p><div id="galleryCards" class="grid"></div><p id="galleryEmpty" class="hint" hidden>No samples loaded. Paste your own log below instead - JSON, JSONL or CSV all work.</p></section>
 
@@ -33,7 +39,9 @@
 <p class="hint">Or load a small made-up day of work - closer to a real log than one attack on its own:</p>
 <div class="row" id="sampleData"></div><p id="recoverMsg" class="hint" role="status" aria-live="polite"></p>
 <textarea id="input" rows="11" spellcheck="false" aria-label="Tool calls JSON"></textarea>
-<label>Import log file — JSON, JSONL, CSV, OpenAI / LangChain traces <input type="file" id="file" accept=".json,.jsonl,.csv,.txt"></label><p class="hint">Formats auto-detected. Add <code>"session"</code> per call to group runs. Shortcuts: <kbd>Ctrl/⌘+Enter</kbd> run · <kbd>/</kbd> search · <kbd>d</kbd> demo · <kbd>?</kbd> help</p><p id="shortcutHelp" class="hint" hidden>Ctrl/⌘+Enter run audit · / focus search · d live demo · a approval queue · ? toggle this help</p></section>
+<label>Import log file — JSON, JSONL, CSV, OpenAI / LangChain traces <input type="file" id="file" accept=".json,.jsonl,.csv,.txt"></label>
+<div class="row"><input id="importUrl" placeholder="...or paste a link to a log file (raw JSON / JSONL / CSV)" style="flex:3"><button id="importUrlBtn">Import from URL</button><button id="pasteBtn">Paste from clipboard</button></div>
+<p id="pasteMsg" class="hint" role="status" aria-live="polite">Pasting a log here is fine - the page says what it spotted before you run it. Nothing is uploaded either way.</p><p class="hint">Formats auto-detected. Add <code>"session"</code> per call to group runs. Shortcuts: <kbd>Ctrl/⌘+Enter</kbd> run · <kbd>/</kbd> search · <kbd>d</kbd> demo · <kbd>?</kbd> help</p><p id="shortcutHelp" class="hint" hidden>Ctrl/⌘+Enter run audit · / focus search · d live demo · a approval queue · ? toggle this help</p></section>
 
 <section id="recommend"><h2>Not sure where to start?</h2>
 <p class="hint">Let the page read the log above and suggest a starting policy. It shows its working, and nothing changes until you press apply. That order matters - read first, trust second.</p>
@@ -56,6 +64,7 @@
 <label><input type="checkbox" id="redactToggle" checked style="width:auto"> Redact secrets</label>
 <label><input type="checkbox" id="liveTest" checked style="width:auto"> Test live (re-run on policy change)</label></div>
 <div class="row"><input id="newTool" placeholder="Add tool rule, e.g. issue_refund" style="flex:2"><button id="addTool">+ Add tool rule</button></div>
+<div class="row"><button id="policyUndo" disabled>Undo policy edit</button><button id="policyRedo" disabled>Redo</button><span id="policyHistMsg" class="hint">Change a rule and undo appears here. Ctrl/⌘+Z works too, outside text boxes.</span></div>
 <p id="policyMsg" class="hint"></p>
 <div class="row"><input id="policyName" placeholder="Saved policy name" style="flex:2"><button id="savePolicy">Save policy</button>
 <select id="savedPolicies" style="flex:2"></select><button id="loadPolicy">Load</button><button id="deletePolicy">Delete</button></div>
@@ -71,7 +80,17 @@
 <select id="sortBy" style="flex:1"><option value="index">Sort: order</option><option value="cost">Sort: cost</option><option value="tool">Sort: tool</option><option value="risk">Sort: risk</option></select>
 <select id="groupBy" style="flex:1"><option value="none">Group: none</option><option>session</option><option>user</option><option>tool</option><option>verdict</option></select>
 <label style="flex:1"><input type="checkbox" id="showQuiet" checked style="width:auto"> Show quiet tools</label></div>
+<div id="replayBox"><h3>Watch it happen again</h3>
+<p class="hint">Replay walks the same calls in order, pausing where a person or a block stepped in. Nothing runs again.</p>
+<div class="row"><button id="replayBtn" class="primary">Replay this run</button><button id="replayStep">Step</button><button id="replayReset">Restart</button>
+<label style="flex:1">Speed <select id="replaySpeed"><option value="0.5">slow</option><option value="1" selected>normal</option><option value="2">fast</option></select></label></div>
+<div class="bar" role="img" aria-label="Replay progress"><div id="replayBar" style="background:#2050a0;width:0%"></div></div>
+<div id="replayStage"><p class="empty">Run an audit, then replay it. The blocked call is the one to watch.</p></div></div>
 <div id="anomalies"></div><div id="sessions"></div><div id="riskBy"></div><div id="results"><p class="empty">No audit yet. Run the refund sample from the gallery, or paste your own log and press Run audit.</p></div>
+<div id="gradeBox"></div><div id="coverageBox"></div><div id="remediationBox"></div>
+<div class="row"><button id="issueJira">Copy Jira issue text</button><button id="issueLinear">Copy Linear issue text</button></div>
+<details><summary>Preview the issue text first</summary><textarea id="issuePreview" rows="10" readonly aria-label="Issue text preview"></textarea></details>
+<p id="issueMsg" class="hint" role="status" aria-live="polite">For the teammate who was not watching: what got blocked, why, and what to do next. Secrets stay redacted.</p>
 <div class="row"><button id="exportSummary">Export summary report (free)</button><button id="printReport">Print report / save PDF</button>
 <button id="exportAudit">Export full report + audit log (premium)</button>
 <button id="incidentBtn">Incident bundle (premium)</button></div>
@@ -175,7 +194,10 @@
 <tr><td>Settings, per-tool options, filter/sort/group, budgets</td><td>yes</td><td>yes</td></tr>
 <tr><td>Environment policies (dev / stage / prod), dry run, shadow checks</td><td>yes</td><td>yes</td></tr>
 <tr><td>Incident bundle (audit + report + policy + timeline)</td><td>—</td><td>yes</td></tr>
-<tr><td>Signed policy bundles, approval webhook</td><td>yes</td><td>yes</td></tr></table>
+<tr><td>Signed policy bundles, approval webhook</td><td>yes</td><td>yes</td></tr>
+<tr><td>Attack replay, policy grade, coverage map, fix-next list</td><td>yes</td><td>yes</td></tr>
+<tr><td>Jira / Linear issue text, saved playground scenarios</td><td>yes</td><td>yes</td></tr>
+<tr><td>Import from URL, paste detection, undo/redo policy edits</td><td>yes</td><td>yes</td></tr></table>
 <p>One-time payment, no subscription. Paste the key here, or pass it to the CLI with --licence.</p>
 <label>Licence key <input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"></label><button id="activate" class="primary">Activate premium</button><p id="licenceMsg"></p></section>
 

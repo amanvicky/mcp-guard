@@ -1,6 +1,16 @@
 # Changelog
 
 
+## v1.5.0
+- Attack replay: step through a run in order, blocked calls pause longest (--attack-replay)
+- Policy grade A-F with marks lost and fixes (--policy-grade)
+- Coverage map tools x verdicts, unknown/untested tools named (--coverage)
+- Fix-next remediation checklist, ordered by risk (--remediation)
+- Jira / Linear issue text, copy-paste, secrets redacted (--issue)
+- Saved playground scenarios + five built-ins (--scenarios, --scenario)
+- Import log from URL (--import-url), paste detection (--detect-paste)
+- Undo/redo policy edits on the page (buttons, Ctrl/⌘+Z)
+
 ## v1.4.0
 - Playground on the page: edit one attack, verdict updates as you type (--playground)
 - Policy library search (--library-search), saved audit history in the browser

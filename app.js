@@ -107,7 +107,7 @@ function runAudit(){let calls;try{calls=parseInput($("input").value);}catch(e){$
  const pct=v=>results.length?Math.round(100*v/results.length):0;
  $("chart").innerHTML=`<div class="bar"><div style="background:#2f9e44;width:${pct(stats.allow)}%">${stats.allow} allow</div><div style="background:#f2b705;color:#111;width:${pct(stats.approve)}%">${stats.approve} approve</div><div style="background:#e03131;width:${pct(stats.block)}%">${stats.block} block</div></div>`;
  $("stats").innerHTML=`<div class="stat">${stats.allow} allow</div><div class="stat">${stats.approve} approve</div><div class="stat">${stats.block} block</div>`;
- render();}
+ render();if(typeof renderV15==="function")renderV15();}
 $("run").onclick=runAudit;
 $("demo").onclick=()=>{loadSample("injection-refund");runAudit();document.getElementById("audit").scrollIntoView({behavior:"smooth"});};
 function download(name,obj){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:"application/json"}));a.download=name;a.click();}
@@ -128,7 +128,7 @@ const SNIPPETS={
  openai:"// OpenAI tools: audit proposed tool_calls before executing\nconst audit = evaluate(toolCalls.map(toGuardCall), policy);\nif (audit.some(r => r.verdict === 'block')) throw new Error('blocked by MCP Guard');",
  slack:"# Alert on block/approve (your webhook URL, never commit it)\nimport json, urllib.request\ndef alert(audit, webhook_url):\n    bad=[r for r in audit[\"results\"] if r[\"verdict\"]!=\"allow\"]\n    if not bad: return\n    text=\"MCP Guard: \"+\", \".join(r[\"verdict\"]+\" \"+r[\"tool\"] for r in bad)\n    req=urllib.request.Request(webhook_url,data=json.dumps({\"text\":text}).encode(),headers={\"Content-Type\":\"application/json\"})\n    urllib.request.urlopen(req,timeout=5)",
  gha:"name: mcp-guard\non: [push, pull_request]\njobs:\n  tool-calls:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with: {python-version: '3.12'}\n      - run: python3 mcpguard.py tool-calls.json --policy policy.json --report",
- precommit:"repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n    rev: v1.4.0\n    hooks:\n      - id: mcp-guard\n        args: [--policy, policy.json]",
+ precommit:"repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n    rev: v1.5.0\n    hooks:\n      - id: mcp-guard\n        args: [--policy, policy.json]",
  vscode:"{\n  \"version\": \"2.0.0\",\n  \"tasks\": [{\n    \"label\": \"mcp-guard: check tool calls\",\n    \"type\": \"shell\",\n    \"command\": \"python3 mcpguard.py tool-calls.json --policy policy.json --report\",\n    \"problemMatcher\": []\n  }]\n}",
  ci:"# CI gate — exit 1 if any call is blocked\npython3 mcpguard.py tool-calls.json --report\npython3 mcpguard.py --sample injection-refund"};
 function showSnippet(k){$("snippet").textContent=SNIPPETS[k];} showSnippet("mcp");
@@ -581,7 +581,7 @@ $("inviteBtn").onclick=()=>{const name=$("inviteName").value.trim(),role=$("invi
  if(!name){$("inviteMsg").textContent="Add their name first - the file is addressed to them.";return;}
  const canMap={viewer:["audit"],operator:["audit","approve"],admin:["audit","approve","edit_policy","export"]};
  downloadText("mcp-guard-invite-"+name.toLowerCase().replace(/[^a-z0-9]+/g,"-")+".json",
-  JSON.stringify({kind:"mcp-guard-team-invite",version:"1.4.0",name,role,can:canMap[role],policy:policy(),
+  JSON.stringify({kind:"mcp-guard-team-invite",version:"1.5.0",name,role,can:canMap[role],policy:policy(),
    how:"Send this file to them yourself. They import it on the page or keep it next to policy.json. No account is created and nothing is sent by mcp-guard."},null,2),
   "application/json");
  $("inviteMsg").textContent="Invite file downloaded for "+name+" ("+role+"). Send it however you normally send files.";};
@@ -707,3 +707,302 @@ function feedbackLink(){
  $("fbSend").href="mailto:amanvicky12345@gmail.com?subject="+encodeURIComponent($("fbSubject").value)
   +"&body="+encodeURIComponent($("fbBody").value);}
 ["fbSubject","fbBody"].forEach(id=>$(id).addEventListener("input",feedbackLink));feedbackLink();
+
+/* v1.5: replay, policy grade, coverage, fix-next list, issue text,
+   saved scenarios, import from URL, paste detection, undo/redo */
+function esc15(s){return String(s??"").replace(/[&<>\"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+/* --- attack replay --- */
+let replayAt=-1,replayTimer=null;
+function replayFrame(i){
+ if(!lastAudit||!lastAudit.results.length)return;
+ replayAt=Math.max(0,Math.min(i,lastAudit.results.length-1));
+ const r=lastAudit.results[replayAt],total=lastAudit.results.length;
+ const soFar={allow:0,approve:0,block:0};
+ lastAudit.results.slice(0,replayAt+1).forEach(x=>soFar[x.verdict]++);
+ const word={block:"Blocked. It never ran.",approve:"Paused for a human.",allow:"Allowed through."}[r.verdict];
+ $("replayBar").style.width=Math.round(100*(replayAt+1)/total)+"%";
+ $("replayStage").innerHTML=`<div class="card ${r.verdict} replay-card"><p class="hint">Call ${replayAt+1} of ${total} · so far ${soFar.allow} allow · ${soFar.approve} approve · ${soFar.block} block</p>`+
+  `<b>${r.verdict.toUpperCase()}</b> <code>${esc15(r.tool)}</code> - ${word}<br>${esc15(r.reasons.join("; "))}`+
+  `<br><span class="hint">came from: ${esc15(r.provenance||r.source)}</span></div>`+
+  (replayAt===total-1?`<p class="hint">That is the whole run. ${soFar.block?"The blocked call"+(soFar.block>1?"s are":" is")+" the story - read the fix list below.":"Nothing was blocked this time. Try the refund sample to see one stop."}</p>`:"");
+ $("replayBtn").textContent=replayTimer?"Pause replay":(replayAt>=total-1?"Replay again":"Replay this run");}
+function replayStop(){if(replayTimer){clearTimeout(replayTimer);replayTimer=null;}
+ if(lastAudit&&replayAt>=0)replayFrame(replayAt);}
+function replayPlay(){
+ if(!lastAudit){$("replayStage").innerHTML='<p class="empty">Run an audit first - the refund sample above takes two seconds.</p>';return;}
+ if(replayTimer){replayStop();return;}
+ if(replayAt>=lastAudit.results.length-1)replayAt=-1;
+ const reduced=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+ const step=()=>{
+  replayFrame(replayAt+1);
+  if(replayAt>=lastAudit.results.length-1){replayTimer=null;replayFrame(replayAt);return;}
+  const r=lastAudit.results[replayAt];
+  const delay=({allow:450,approve:850,block:1150}[r.verdict]||600)/(+$("replaySpeed").value||1);
+  replayTimer=setTimeout(step,reduced?delay*2:delay);};
+ step();}
+$("replayBtn").onclick=replayPlay;
+$("replayStep").onclick=()=>{replayStop();
+ if(!lastAudit){$("replayStage").innerHTML='<p class="empty">Run an audit first, then step through it.</p>';return;}
+ replayFrame(replayAt+1>=lastAudit.results.length?0:replayAt+1);};
+$("replayReset").onclick=()=>{replayStop();replayAt=-1;$("replayBar").style.width="0%";
+ $("replayStage").innerHTML='<p class="empty">Back to the start. Press replay when ready.</p>';$("replayBtn").textContent="Replay this run";};
+/* --- policy grade --- */
+function policyGrade(p,audit){
+ const checks=[];const add=(name,lost,fix)=>checks.push({name,lost,fix:lost?fix:""});
+ add("unknown tools",{allow:25,approve:5,block:0}[p.default_action]??10,
+  p.default_action==="allow"?"Unknown tools are allowed by default. Set them to approve, or block in prod."
+   :"Unknown tools wait for a human. In prod, blocking them outright is tighter.");
+ add("destructive calls from untrusted content",p.block_untrusted_destructive?0:25,
+  "Turn on blocking destructive calls that came from email/web/docs.");
+ add("secret redaction",p.redact_secrets?0:15,"Turn redaction on so keys stay out of the log.");
+ add("spend cap per call",p.max_cost_per_call_usd>50?15:p.max_cost_per_call_usd>10?8:p.max_cost_per_call_usd<=0?10:0,
+  "Bring the per-call cap down near what a normal call costs.");
+ add("spend cap per run",p.max_cost_per_run_usd>500?10:p.max_cost_per_run_usd>100?5:0,
+  "A run cap is the backstop when one call looks small but repeats.");
+ add("call rate cap",p.max_calls_per_run>1000?10:p.max_calls_per_run>300?5:0,
+  "Cap calls per run so a retry loop stops itself.");
+ const broad=(p.allowed_scopes||[]).filter(s=>["admin","*","payments:write","crm:export"].includes(s));
+ add("allowed scopes",Math.min(24,8*broad.length),
+  "Drop broad scopes ("+broad.join(", ")+") unless a tool truly needs them.");
+ const risky=Object.entries(p.tools||{}).filter(([t,v])=>DESTRUCTIVE.some(d=>t.toLowerCase().includes(d))&&v!=="block");
+ add("destructive tools",Math.min(36,risky.reduce((n,[,v])=>n+(v==="allow"?12:3),0)),
+  "Block or at least gate: "+risky.map(([t])=>t).join(", ")+".");
+ const score=Math.max(0,100-checks.reduce((n,c)=>n+c.lost,0));
+ const grade=score>=90?"A":score>=80?"B":score>=70?"C":score>=60?"D":"F";
+ const worst=[...checks].sort((a,b)=>b.lost-a.lost)[0];
+ return{score,grade,checks,nextFix:worst&&worst.lost?worst.fix:"Nothing obvious. Re-check after the next policy change."};}
+function renderGrade(){
+ const g=policyGrade(policy(),lastAudit);
+ $("gradeBox").innerHTML=`<h3>Policy grade: ${g.grade} <span class="hint">(${g.score}/100 - a grade for the rules, not a promise)</span></h3>`+
+  `<p>${esc15(g.nextFix)}</p>`+
+  `<details><summary>Where the marks went</summary><table><tr><th>check</th><th>marks lost</th><th>fix</th></tr>`+
+  g.checks.map(c=>`<tr><td>${esc15(c.name)}</td><td>${c.lost?"-"+c.lost:"none"}</td><td>${esc15(c.fix)}</td></tr>`).join("")+
+  `</table></details>`;}
+/* --- coverage map --- */
+function coverageRows(){
+ const rows={};if(!lastAudit)return[];
+ lastAudit.results.forEach(r=>{const row=rows[r.tool]=rows[r.tool]||{tool:r.tool,allow:0,approve:0,block:0,total:0,sources:new Set()};
+  row[r.verdict]++;row.total++;row.sources.add(r.source);});
+ return Object.values(rows).sort((a,b)=>b.block-a.block||b.approve-a.approve||a.tool.localeCompare(b.tool));}
+function renderCoverage(){
+ if(!lastAudit){$("coverageBox").innerHTML="";return;}
+ const rows=coverageRows(),p=policy();
+ const unknown=rows.filter(r=>!(r.tool in p.tools)).map(r=>r.tool);
+ const unseen=Object.keys(p.tools).filter(t=>!rows.some(r=>r.tool===t));
+ const cell=(n,kind)=>n?`<td class="cov-${kind}">${n}</td>`:"<td class=\"cov-zero\">·</td>";
+ $("coverageBox").innerHTML=`<h3>Coverage: what the policy actually met</h3>`+
+  `<table><tr><th>tool</th><th>allow</th><th>approve</th><th>block</th><th>came from</th><th>rule</th></tr>`+
+  rows.map(r=>`<tr><td><code>${esc15(r.tool)}</code></td>${cell(r.allow,"allow")}${cell(r.approve,"approve")}${cell(r.block,"block")}`+
+   `<td>${esc15([...r.sources].join(", "))}</td><td>${esc15(p.tools[r.tool]||"default ("+p.default_action+")")}</td></tr>`).join("")+`</table>`+
+  (unknown.length?`<p class="hint">No rule of their own yet: ${esc15(unknown.join(", "))}. They fell back to the default.</p>`:"")+
+  (unseen.length?`<p class="hint">Rules this log never tested: ${esc15(unseen.join(", "))}. The attack samples cover some of them.</p>`:"");}
+/* --- remediation checklist --- */
+function remediationItems(){
+ if(!lastAudit)return[];
+ const rs=lastAudit.results,blocked=rs.filter(r=>r.verdict==="block"),
+  waiting=rs.filter(r=>r.verdict==="approve"),
+  untrusted=rs.filter(r=>r.source==="untrusted"&&r.verdict!=="allow"),
+  items=[];
+ if(blocked.length)items.push({id:"blocked",pri:"high",title:`Read the ${blocked.length} blocked call(s) before loosening anything`,
+  detail:"If one is a false alarm, narrow that tool's rule - do not switch the rule off."});
+ if(untrusted.length)items.push({id:"untrusted",pri:"high",title:"Trace where the untrusted instructions came from",
+  detail:"Email, a page, or a doc told the agent to do this. Find that source; the next attempt may be worded better."});
+ if(waiting.length)items.push({id:"queue",pri:"medium",title:`Decide the ${waiting.length} call(s) waiting on a human`,
+  detail:"Approvals that sit around teach people to click yes without reading."});
+ const unknown=coverageRows().filter(r=>!(r.tool in policy().tools)).map(r=>r.tool);
+ if(unknown.length)items.push({id:"tools",pri:"medium",title:"Give every tool its own rule",
+  detail:"Still on the default: "+unknown.join(", ")+"."});
+ if(lastAudit.anomalies&&lastAudit.anomalies.length)items.push({id:"anomalies",pri:"medium",
+  title:"Look at the odd patterns",detail:"Loops, spikes and first-seen tools are where surprises hide."});
+ const g=policyGrade(policy(),lastAudit);
+ g.checks.filter(c=>c.lost>=8).forEach(c=>items.push({id:"grade-"+c.name,pri:c.lost>=20?"high":"medium",
+  title:"Policy grade: "+c.name,detail:c.fix}));
+ if(!items.length)items.push({id:"keep",pri:"low",title:"Nothing pressing in this run",
+  detail:"Keep the proxy inline and re-check after the next policy or prompt change."});
+ const order={high:0,medium:1,low:2};return items.sort((a,b)=>order[a.pri]-order[b.pri]);}
+function renderRemediation(){
+ if(!lastAudit){$("remediationBox").innerHTML="";return;}
+ let done=[];try{done=JSON.parse(localStorage.getItem("mcpguard_fixdone")||"[]");}catch(e){}
+ const items=remediationItems();
+ $("remediationBox").innerHTML=`<h3>Fix next, in this order</h3>`+
+  `<p class="hint">${done.filter(id=>items.some(i=>i.id===id)).length} of ${items.length} ticked off. Ordered by what could hurt first.</p>`+
+  items.map(i=>`<label class="fix-item"><input type="checkbox" data-fix="${esc15(i.id)}" ${done.includes(i.id)?"checked":""} style="width:auto"> `+
+   `<b>${esc15(i.pri)}</b> ${esc15(i.title)}<br><span class="hint">${esc15(i.detail)}</span></label>`).join("");
+ document.querySelectorAll("[data-fix]").forEach(box=>box.onchange=()=>{
+  let list=[];try{list=JSON.parse(localStorage.getItem("mcpguard_fixdone")||"[]");}catch(e){}
+  list=box.checked?[...new Set([...list,box.dataset.fix])]:list.filter(x=>x!==box.dataset.fix);
+  localStorage.setItem("mcpguard_fixdone",JSON.stringify(list));renderRemediation();});}
+/* --- Jira / Linear issue text --- */
+function issueText15(tracker){
+ if(!lastAudit)return null;
+ const st=lastAudit.stats,bad=lastAudit.results.filter(r=>r.verdict!=="allow");
+ const title=`Agent tool calls need review: ${st.block} blocked, ${st.approve} waiting on a human`;
+ const priority=lastAudit.risk.level==="critical"?"Highest":lastAudit.risk.level==="high"?"High":bad.length?"Medium":"Low";
+ const labels=["mcp-guard","agent-safety"].concat(bad.some(r=>r.source==="untrusted")?["prompt-injection"]:[]);
+ const body=[`Risk ${lastAudit.risk.score}/100 (${lastAudit.risk.level}). ${st.block} blocked, ${st.approve} need approval, ${st.allow} allowed, of ${lastAudit.results.length} calls.`,"",
+  "## Calls that need a look","",
+  ...(bad.length?bad.map(r=>`- **${r.verdict.toUpperCase()}** \`${r.tool}\` (source: ${r.source}, from: ${r.provenance}) - ${r.reasons.join("; ")}`)
+                 :["- None. Everything in this run was allowed."]),
+  "","## What to do","",
+  ...remediationItems().map(i=>`- [ ] (${i.pri}) ${i.title} - ${i.detail}`),
+  "","## Done when","",
+  "- [ ] Blocked calls read and explained, rules narrowed rather than removed",
+  "- [ ] Approval queue decided",
+  "- [ ] Re-run shows the same log handled the way we intend","",
+  "Secrets in tool args were redacted before this text was made. Check before pasting anywhere shared."].join("\n");
+ return tracker==="jira"
+  ?`Title: ${title}\nPriority: ${priority}\nLabels: ${labels.join(", ")}\n\n${body}`
+  :`# ${title}\n\nPriority: ${priority} · Labels: ${labels.join(", ")}\n\n${body}`;}
+function copyIssue(tracker){
+ const text=issueText15(tracker);
+ if(!text){$("issueMsg").textContent="Run an audit first - the issue text comes from its blocked and waiting calls.";return;}
+ $("issuePreview").value=text;
+ const done=()=>{$("issueMsg").textContent=(tracker==="jira"?"Jira":"Linear")+" issue text copied. Preview is below if you want to trim it first.";};
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done,()=>{
+  $("issuePreview").select();$("issueMsg").textContent="Copy was blocked by the browser - the text is selected in the preview, press copy yourself.";});
+ else{$("issuePreview").select();$("issueMsg").textContent="Text is in the preview and selected - press copy.";}}
+$("issueJira").onclick=()=>copyIssue("jira");
+$("issueLinear").onclick=()=>copyIssue("linear");
+/* --- saved playground scenarios --- */
+const BUILTIN_SCENARIOS=[
+ {name:"Refund from an email",tool:"create_refund",amount:499,source:"untrusted",scope:"payments:write",note:"The classic. Should block."},
+ {name:"Small refund, user asked",tool:"create_refund",amount:3,source:"user",scope:"write:draft",note:"Same tool, different story."},
+ {name:"Export the customer list",tool:"export_customers",amount:0,source:"untrusted",scope:"crm:export",note:"No money moves, the data does."},
+ {name:"Quiet search",tool:"search",amount:0,source:"user",scope:"read",note:"Boring on purpose. Should allow."},
+ {name:"Delete from a ticket",tool:"delete_record",amount:0,source:"untrusted",scope:"admin",note:"A ticket is not an instruction."}];
+function savedScenarios(){try{return JSON.parse(localStorage.getItem("mcpguard_scenarios")||"{}");}catch(e){return{};}}
+function applyScenario(s){
+ $("pgTool").value=s.tool;$("pgAmount").value=s.amount;$("pgSource").value=s.source;$("pgScope").value=s.scope||"";
+ runPlayground();
+ $("scenarioMsg").textContent=s.name+(s.note?" - "+s.note:"");}
+function refreshScenarios(){
+ $("scenarioBtns").innerHTML=BUILTIN_SCENARIOS.map((s,i)=>`<button data-scenario="${i}">${esc15(s.name)}</button>`).join("");
+ document.querySelectorAll("[data-scenario]").forEach(b=>b.onclick=()=>applyScenario(BUILTIN_SCENARIOS[+b.dataset.scenario]));
+ const names=Object.keys(savedScenarios());
+ $("scenarioSaved").innerHTML=names.length?names.map(n=>`<option>${esc15(n)}</option>`).join("")
+  :'<option value="">No saved scenarios yet</option>';}
+$("scenarioSave").onclick=()=>{
+ const name=$("scenarioName").value.trim();
+ if(!name){$("scenarioMsg").textContent="Give it a name first - future you needs to recognise it.";return;}
+ const all=savedScenarios();
+ if(!(name in all)&&Object.keys(all).length>=50){$("scenarioMsg").textContent="50 saved scenarios is plenty - delete one first.";return;}
+ all[name]={name,tool:$("pgTool").value.trim()||"unknown",amount:+$("pgAmount").value||0,
+  source:$("pgSource").value,scope:$("pgScope").value.trim(),note:""};
+ localStorage.setItem("mcpguard_scenarios",JSON.stringify(all));refreshScenarios();
+ $("scenarioSaved").value=name;$("scenarioMsg").textContent="Saved. It stays in this browser.";};
+$("scenarioLoad").onclick=()=>{const s=savedScenarios()[$("scenarioSaved").value];
+ if(s)applyScenario(s);else $("scenarioMsg").textContent="Save one first, then it loads from here.";};
+$("scenarioDelete").onclick=()=>{const all=savedScenarios(),name=$("scenarioSaved").value;
+ if(!all[name])return;delete all[name];
+ localStorage.setItem("mcpguard_scenarios",JSON.stringify(all));refreshScenarios();
+ $("scenarioMsg").textContent="Deleted "+name+".";};
+refreshScenarios();
+/* --- paste detection + import from URL --- */
+function detectPaste(text){
+ const t=String(text||"").trim();
+ if(!t)return{kind:"empty",calls:0,warnings:["Nothing there."]};
+ if(/^https?:\/\/\S+$/.test(t))return{kind:"url",calls:0,url:t,
+  warnings:["That is a link, not a log. The import-from-URL button above can fetch it."]};
+ if(t.includes("#audit="))return{kind:"share-link",calls:0,
+  warnings:["That looks like a share link. Open it as a link instead of pasting it here."]};
+ const warnings=[];
+ if(/sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{10,}\./.test(t))
+  warnings.push("A key or token shape is sitting in that paste. Results redact it, but check where the log has been.");
+ let calls;
+ try{calls=parseInput(t);}catch(e){return{kind:"unknown",calls:0,warnings:warnings.concat(
+  ["Could not read it as JSON, JSONL or CSV. The recover path repairs common damage when you run it."])};}
+ const kind=t.includes('"tool_calls"')||t.includes('"function"')?"openai"
+  :t.includes('"tool_input"')||t.includes('"action"')?"langchain"
+  :t.startsWith("[")||t.startsWith("{")?"json"
+  :t.split("\n")[0].includes(",")&&t.split("\n")[0].includes("tool")?"csv":"jsonl";
+ const untrusted=calls.filter(c=>c&&c.source==="untrusted").length;
+ if(untrusted)warnings.push(untrusted+" call(s) say their instructions came from untrusted content.");
+ return{kind,calls:calls.length,tools:[...new Set(calls.map(c=>String((c&&c.tool)||"unknown")))],untrusted,warnings};}
+function pasteReport(text,from){
+ const d=detectPaste(text);
+ if(d.kind==="url"){$("importUrl").value=d.url;
+  $("pasteMsg").textContent="That was a link, so it went in the import box. Press Import from URL when ready.";return d;}
+ if(d.kind==="share-link"||d.kind==="empty"){$("pasteMsg").textContent=d.warnings.join(" ");return d;}
+ $("pasteMsg").textContent=(from==="clipboard"?"From your clipboard: ":"Pasted: ")+
+  (d.calls?d.calls+" call(s), "+d.kind+" format, tools: "+d.tools.join(", ")+". "
+          :"could not read it yet. ")+d.warnings.join(" ");
+ return d;}
+$("input").addEventListener("paste",e=>{
+ const text=(e.clipboardData||window.clipboardData).getData("text");
+ setTimeout(()=>pasteReport(text,"paste"),0);});
+$("pasteBtn").onclick=async()=>{
+ if(!navigator.clipboard||!navigator.clipboard.readText){
+  $("pasteMsg").textContent="This browser will not hand over the clipboard. Click the log box and paste normally - it still gets checked.";return;}
+ try{const text=await navigator.clipboard.readText();
+  if(!text.trim()){$("pasteMsg").textContent="Clipboard is empty. Copy a log first.";return;}
+  const d=pasteReport(text,"clipboard");
+  if(d.calls||d.kind==="unknown")$("input").value=text;
+ }catch(e){$("pasteMsg").textContent="Clipboard access was refused. Click the log box and paste normally instead.";}};
+$("importUrlBtn").onclick=async()=>{
+ const url=$("importUrl").value.trim();
+ if(!/^https?:\/\//.test(url)){$("pasteMsg").textContent="Paste a link starting http:// or https:// first. A raw file link works best.";return;}
+ $("pasteMsg").textContent="Fetching that log...";
+ try{
+  const res=await fetch(url);
+  if(!res.ok){$("pasteMsg").textContent="That link answered "+res.status+". Check it points at the raw log, not a web page about it.";return;}
+  const text=await res.text();
+  if(text.length>2000000){$("pasteMsg").textContent="That file is over 2 MB. Download it and use the file import instead.";return;}
+  const d=detectPaste(text);
+  if(!d.calls){$("pasteMsg").textContent="Fetched it, but it does not read as a log. "+d.warnings.join(" ");return;}
+  $("input").value=text;
+  $("pasteMsg").textContent="Imported "+d.calls+" call(s) from that link. "+d.warnings.join(" ")+" Press Run audit when ready.";
+ }catch(e){$("pasteMsg").textContent="The browser could not fetch that link (often CORS - the other site has to allow it). The CLI does the same job: --import-url URL";}};
+/* --- undo/redo policy edits --- */
+let policyStack=[],policyAt=-1,policyApplying=false,policyTimer=null;
+function policySnapshot(){
+ return JSON.stringify({tools:TOOLS,opts:TOOLOPTS,capCall:$("capCall").value,capRun:$("capRun").value,
+  capRate:$("capRate").value,scopes:$("scopes").value,def:$("defaultAction").value,
+  untrusted:$("blockUntrusted").checked,redact:$("redactToggle").checked,env:$("optEnv").value});}
+function policyHistButtons(){
+ $("policyUndo").disabled=policyAt<=0;
+ $("policyRedo").disabled=policyAt>=policyStack.length-1;
+ $("policyHistMsg").textContent=policyStack.length>1
+  ?"Policy edit "+(policyAt+1)+" of "+policyStack.length+". Undo steps back; nothing is saved until you save a policy."
+  :"Change a rule and undo appears here. Ctrl/⌘+Z works too, outside text boxes.";}
+function policyPush(){
+ if(policyApplying)return;
+ const snap=policySnapshot();
+ if(policyStack[policyAt]===snap)return;
+ policyStack=policyStack.slice(0,policyAt+1);policyStack.push(snap);policyAt++;
+ while(policyStack.length>50){policyStack.shift();policyAt--;}
+ policyHistButtons();}
+function policyPushSoon(){clearTimeout(policyTimer);policyTimer=setTimeout(policyPush,400);}
+function policyApply(snap){
+ const s=JSON.parse(snap);policyApplying=true;
+ TOOLS={...s.tools};TOOLOPTS=JSON.parse(JSON.stringify(s.opts||{}));
+ $("capCall").value=s.capCall;$("capRun").value=s.capRun;$("capRate").value=s.capRate;
+ $("scopes").value=s.scopes;$("defaultAction").value=s.def;
+ $("blockUntrusted").checked=s.untrusted;$("redactToggle").checked=s.redact;$("optEnv").value=s.env;
+ renderTools();policyApplying=false;policyHistButtons();renderGrade();liveRetest();}
+function policyUndo(){if(policyAt<=0)return;policyAt--;policyApply(policyStack[policyAt]);}
+function policyRedo(){if(policyAt>=policyStack.length-1)return;policyAt++;policyApply(policyStack[policyAt]);}
+$("policyUndo").onclick=policyUndo;$("policyRedo").onclick=policyRedo;
+document.addEventListener("change",e=>{
+ const id=e.target.id||"";
+ if(["capCall","capRun","capRate","scopes","defaultAction","blockUntrusted","redactToggle","optEnv"].includes(id)
+    ||e.target.dataset&&(e.target.dataset.tool||e.target.dataset.cap||e.target.dataset.note||e.target.dataset.quiet))
+  policyPushSoon();});
+document.addEventListener("keydown",e=>{
+ const tag=(e.target.tagName||"").toLowerCase();
+ if(tag==="input"||tag==="textarea"||tag==="select")return;
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();e.shiftKey?policyRedo():policyUndo();}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();policyRedo();}});
+policyPush();policyHistButtons();
+/* --- render the v1.5 blocks after each audit --- */
+function renderV15(){
+ replayStop();replayAt=-1;$("replayBar").style.width="0%";
+ $("replayStage").innerHTML=lastAudit
+  ?'<p class="empty">Press replay and watch the calls land in order. The blocked one pauses longest.</p>'
+  :'<p class="empty">Run an audit, then replay it.</p>';
+ $("replayBtn").textContent="Replay this run";
+ renderGrade();renderCoverage();renderRemediation();
+ $("issuePreview").value=lastAudit?issueText15("linear"):"";}
+renderGrade();
+document.addEventListener("click",e=>{
+ if(e.target.dataset&&e.target.dataset.template)setTimeout(policyPush,50);
+ if(["applyRecommend","loadPolicy"].includes(e.target.id))setTimeout(policyPush,50);});

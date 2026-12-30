@@ -93,3 +93,15 @@ body.dark tr.changed td{background:#3a2f1a}
  a{color:#000;text-decoration:none}
  @page{margin:16mm}
 }
+
+/* v1.5: replay, coverage, fix list */
+.replay-card{font-size:17px}
+#replayBar{color:#fff;font-size:13px;transition:width .35s ease}
+td.cov-block{background:#fbe4e6;font-weight:650}td.cov-approve{background:#fdf3e3}
+td.cov-allow{background:#e6f4ea}td.cov-zero{color:#aaa}
+body.dark td.cov-block{background:#4a1f24}body.dark td.cov-approve{background:#3a2f1a}
+body.dark td.cov-allow{background:#1e3324}
+.fix-item{display:block;border-left:4px solid #2050a0;background:#fff;padding:9px 12px;margin:7px 0}
+body.dark .fix-item{background:#222}
+#gradeBox h3,#coverageBox h3,#remediationBox h3{margin:18px 0 6px}
+@media print{#replayBox{display:none!important}}

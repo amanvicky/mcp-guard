@@ -96,3 +96,10 @@ compared side by side, Slack/Discord alert preview with a test
 button, a cron generator, and API + changelog pages. See
 docs/v1.4.md. Try: --playground, --library-search finance,
 --compare-policy other.json, --cron 1d.
+
+v1.5 is about understanding a run: attack replay on the page, a
+policy grade with fixes, a tools x verdicts coverage map, a fix-next
+checklist, Jira/Linear issue text, saved playground scenarios,
+import from URL, paste detection, and undo/redo for policy edits.
+See docs/v1.5.md. Try: --attack-replay, --policy-grade, --coverage,
+--remediation, --issue linear, --scenarios.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 """mcp-guard - checks agent tool calls against a local policy.
 Runs locally. One-time premium licence, no subscription.
 """
@@ -1342,7 +1342,7 @@ def snippet(name):
                 "      - run: python3 mcpguard.py tool-calls.json --policy policy.json --report\n")
     if name == "pre-commit":
         return ("repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n"
-                "    rev: v1.4.0\n    hooks:\n      - id: mcp-guard\n"
+                "    rev: v1.5.0\n    hooks:\n      - id: mcp-guard\n"
                 "        args: [--policy, policy.json]\n")
     if name == "vscode":
         return json.dumps({"version": "2.0.0", "tasks": [
@@ -1635,6 +1635,346 @@ def api_docs():
         {"method":"GET","path":"/metrics","note":"Prometheus text; bearer token if set"}],
         "cli":"python3 mcpguard.py --help","page":"api.html"}
 
+# --- v1.5: replay, policy grade, coverage, remediation, issues, scenarios,
+#     import from URL, paste detection, undo/redo for policy edits ---
+def attack_replay(calls=None, policy=None, audit=None, speed=1.0):
+    """Step-by-step frames for replaying a run. The page animates these;
+    the CLI prints them. Timing is a suggestion for the animation only."""
+    try: speed = float(speed)
+    except (TypeError, ValueError): raise ValueError("speed must be a number")
+    if not 0.25 <= speed <= 4: raise ValueError("speed must be between 0.25 and 4")
+    if audit is None:
+        if calls is None: raise ValueError("give calls or an audit to replay")
+        audit = evaluate(calls, policy, premium=True)
+    frames, seen = [], {"allow": 0, "approve": 0, "block": 0}
+    base_delay = {"allow": 350, "approve": 700, "block": 950}
+    for r in audit.get("results", []):
+        seen[r["verdict"]] = seen.get(r["verdict"], 0) + 1
+        frames.append({"step": len(frames) + 1, "total": len(audit.get("results", [])),
+                       "index": r.get("index"), "tool": r.get("tool"), "verdict": r["verdict"],
+                       "reasons": r.get("reasons", []), "plain": explain_verdict(r),
+                       "source": r.get("source"), "provenance": r.get("provenance"),
+                       "cost_usd": r.get("cost_usd", 0), "so_far": dict(seen),
+                       "delay_ms": round(base_delay.get(r["verdict"], 500) / speed)})
+    blocked = [f["index"] for f in frames if f["verdict"] == "block"]
+    return {"frames": frames, "total": len(frames), "stats": dict(seen),
+            "blocked_at": blocked, "speed": speed,
+            "note": "Replay only - nothing runs again. Blocked calls stay blocked."}
+
+def policy_grade(policy=None, audit=None):
+    """A letter grade for the policy itself, with the marks it lost and why.
+    A grade for the rules, not a promise about the agent."""
+    p = {**deepcopy(DEFAULT_POLICY), **(policy or {})}
+    p["tools"] = {**DEFAULT_POLICY["tools"], **((policy or {}).get("tools") or {})}
+    checks = []
+    def check(name, lost, fix):
+        checks.append({"check": name, "ok": lost == 0, "points_lost": lost, "fix": fix if lost else ""})
+    check("unknown tools", {"allow": 25, "approve": 5, "block": 0}.get(p.get("default_action"), 10),
+          "Unknown tools are allowed by default. Set them to approve, or block in prod."
+          if p.get("default_action") == "allow" else
+          "Unknown tools wait for a human. In prod, blocking them outright is tighter.")
+    check("destructive calls from untrusted content",
+          0 if p.get("block_untrusted_destructive") else 25,
+          "Turn on blocking destructive calls that came from email/web/docs.")
+    check("secret redaction", 0 if p.get("redact_secrets") else 15,
+          "Turn redaction on so keys and personal data stay out of the log.")
+    cap = float(p.get("max_cost_per_call_usd") or 0)
+    check("spend cap per call", 15 if cap > 50 else 8 if cap > 10 else 10 if cap <= 0 else 0,
+          "Bring the per-call cap down near what a normal call costs.")
+    run_cap = float(p.get("max_cost_per_run_usd") or 0)
+    check("spend cap per run", 10 if run_cap > 500 else 5 if run_cap > 100 else 0,
+          "A run cap is the backstop when one call looks small but repeats.")
+    rate = int(p.get("max_calls_per_run") or 0)
+    check("call rate cap", 10 if rate > 1000 else 5 if rate > 300 else 0,
+          "Cap calls per run so a retry loop stops itself.")
+    broad = [s for s in (p.get("allowed_scopes") or [])
+             if s in ("admin", "*", "payments:write", "crm:export")]
+    check("allowed scopes", min(24, 8 * len(broad)),
+          "Drop broad scopes (" + ", ".join(broad) + ") unless a tool truly needs them.")
+    risky = [(t, v) for t, v in p["tools"].items()
+             if any(d in t.lower() for d in DESTRUCTIVE) and v in ("allow", "approve")]
+    lost = min(36, sum(12 if v == "allow" else 3 for _, v in risky))
+    check("destructive tools", lost,
+          "Block or at least gate: " + ", ".join(t for t, _ in risky) + ".")
+    if not p["tools"]:
+        check("tool rules", 10, "Name the tools the agent may use, one rule each.")
+    if audit:
+        slipped = [r for r in audit.get("results", [])
+                   if r.get("verdict") == "allow" and r.get("source") == "untrusted"
+                   and any(d in str(r.get("tool", "")).lower() for d in DESTRUCTIVE)]
+        check("this log", 20 if slipped else 0,
+              "A destructive call from untrusted content was allowed in this log. Tighten before anything else.")
+    score = max(0, 100 - sum(c["points_lost"] for c in checks))
+    grade = "A" if score >= 90 else "B" if score >= 80 else "C" if score >= 70 else "D" if score >= 60 else "F"
+    worst = max(checks, key=lambda c: c["points_lost"]) if checks else None
+    return {"score": score, "grade": grade, "checks": checks,
+            "next_fix": worst["fix"] if worst and worst["points_lost"] else "Nothing obvious. Re-check after the next policy change.",
+            "note": "Grade for the rules as written. It cannot see tools or scopes you left out."}
+
+def coverage_map(audit=None, calls=None, policy=None):
+    """Tools down the side, verdicts across the top. Shows what the policy
+    has actually seen, and what it has a rule for but never met."""
+    if audit is None:
+        if calls is None: raise ValueError("give calls or an audit")
+        audit = evaluate(calls, policy, premium=True)
+    pol = audit.get("policy") or {**DEFAULT_POLICY, **(policy or {})}
+    rules = pol.get("tools") or {}
+    rows = {}
+    for r in audit.get("results", []):
+        row = rows.setdefault(r["tool"], {"tool": r["tool"], "allow": 0, "approve": 0, "block": 0,
+                                          "total": 0, "sources": set(),
+                                          "policy_action": rules.get(r["tool"]),
+                                          "in_policy": r["tool"] in rules})
+        row[r["verdict"]] += 1; row["total"] += 1; row["sources"].add(r.get("source") or "user")
+    out = []
+    for row in sorted(rows.values(), key=lambda x: (-x["block"], -x["approve"], x["tool"])):
+        out.append({**row, "sources": sorted(row["sources"])})
+    seen = set(rows)
+    return {"rows": out,
+            "matrix": {r["tool"]: {v: r[v] for v in ("allow", "approve", "block")} for r in out},
+            "totals": {v: sum(r[v] for r in out) for v in ("allow", "approve", "block")},
+            "tools_seen": sorted(seen), "tools_in_policy": sorted(rules),
+            "unknown_tools": sorted(seen - set(rules)),
+            "unseen_policy_tools": sorted(set(rules) - seen),
+            "coverage_pct": round(100 * len(seen & set(rules)) / len(seen)) if seen else 100,
+            "note": "Unknown tools fell back to the default action. Unseen rules have not been tested by this log."}
+
+def remediation_checklist(audit, policy=None):
+    """What to fix next, in order, based on this audit and policy."""
+    results = audit.get("results", [])
+    blocked = [r for r in results if r["verdict"] == "block"]
+    waiting = [r for r in results if r["verdict"] == "approve"]
+    untrusted = [r for r in results if r.get("source") == "untrusted" and r["verdict"] != "allow"]
+    secrets = [r for r in results if r.get("findings")]
+    anomalies = audit.get("anomalies", [])
+    cover = coverage_map(audit=audit)
+    grade = policy_grade(policy or audit.get("policy"), audit=audit)
+    items = []
+    def add(id_, title, detail, priority, effort, evidence):
+        items.append({"id": id_, "title": title, "detail": detail, "priority": priority,
+                      "effort": effort, "evidence": evidence, "done": False})
+    if blocked:
+        add("review-blocked", f"Read the {len(blocked)} blocked call(s) before loosening anything",
+            "Each block names its reason. If one is a false alarm, narrow the rule for that tool - do not switch the rule off.",
+            "high", "small", [r["tool"] for r in blocked][:5])
+    if untrusted:
+        add("trace-untrusted", "Trace where the untrusted instructions came from",
+            "Email, a page, or a doc told the agent to do this. Find that source; the next attempt may be worded better.",
+            "high", "medium", sorted({str(r.get("provenance")) for r in untrusted})[:3])
+    if secrets:
+        add("rotate-secrets", "Check whether any secret in the log is real, and rotate it if so",
+            "Redaction hides values in this log, but the agent already saw them.",
+            "high", "small", sorted({f for r in secrets for f in r["findings"]}))
+    if waiting:
+        add("clear-queue", f"Decide the {len(waiting)} call(s) waiting on a human",
+            "Approvals that sit around teach people to click yes without reading. Decide, or shorten the expiry.",
+            "medium", "small", [r["tool"] for r in waiting][:5])
+    if cover["unknown_tools"]:
+        add("name-tools", "Give every tool the agent used its own rule",
+            "Unknown tools fell back to the default action: " + ", ".join(cover["unknown_tools"]) + ".",
+            "medium", "small", cover["unknown_tools"])
+    if anomalies:
+        add("look-at-anomalies", "Look at the odd patterns (loops, spikes, new tools)",
+            "Anomalies are not verdicts, but a burst or a first-seen tool is where surprises hide.",
+            "medium", "small", sorted({a["type"] for a in anomalies}))
+    for c in grade["checks"]:
+        if c["points_lost"] >= 8:
+            add("grade-" + c["check"].replace(" ", "-"), "Policy grade: " + c["check"],
+                c["fix"], "medium" if c["points_lost"] < 20 else "high", "small",
+                [f"-{c['points_lost']} points"])
+    if cover["unseen_policy_tools"]:
+        add("test-unseen", "Test the rules this log never touched",
+            "Unseen in this log: " + ", ".join(cover["unseen_policy_tools"]) +
+            ". Run the attack library or a sample before trusting them.",
+            "low", "small", cover["unseen_policy_tools"])
+    if not items:
+        add("keep-going", "Nothing pressing in this run",
+            "Keep the proxy inline and re-check after the next policy or prompt change.",
+            "low", "small", [])
+    order = {"high": 0, "medium": 1, "low": 2}
+    items.sort(key=lambda i: order[i["priority"]])
+    return {"items": items, "grade": grade["grade"], "score": grade["score"],
+            "note": "Ordered by what could hurt first, not by what is easiest."}
+
+def issue_text(audit, tracker="jira", title=None):
+    """Copy-paste issue for Jira or Linear. Args in the audit are already
+    redacted; the text says so, because the person pasting should know."""
+    tracker = str(tracker or "jira").lower()
+    if tracker not in ("jira", "linear"): raise ValueError("tracker must be jira or linear")
+    st = audit.get("stats", {}); risk = risk_score(audit)
+    bad = [r for r in audit.get("results", []) if r["verdict"] != "allow"]
+    title = title or (f"Agent tool calls need review: {st.get('block', 0)} blocked, "
+                      f"{st.get('approve', 0)} waiting on a human")
+    priority = ("Highest" if risk["level"] == "critical" else "High" if risk["level"] == "high"
+                else "Medium" if bad else "Low")
+    labels = ["mcp-guard", "agent-safety"] + (["prompt-injection"] if
+             any(r.get("source") == "untrusted" for r in bad) else [])
+    lines = [f"Risk {risk['score']}/100 ({risk['level']}). "
+             f"{st.get('block', 0)} blocked, {st.get('approve', 0)} need approval, "
+             f"{st.get('allow', 0)} allowed, of {audit.get('total', 0)} calls.",
+             "", "## Calls that need a look", ""]
+    if bad:
+        for r in bad:
+            lines.append(f"- **{r['verdict'].upper()}** `{r['tool']}` (source: {r.get('source')}, "
+                         f"from: {r.get('provenance')}) - {'; '.join(r.get('reasons', []))}")
+    else:
+        lines.append("- None. Everything in this run was allowed.")
+    lines += ["", "## What to do", ""]
+    for item in remediation_checklist(audit)["items"]:
+        lines.append(f"- [ ] ({item['priority']}) {item['title']} - {item['detail']}")
+    lines += ["", "## Done when", "",
+              "- [ ] Blocked calls read and explained, rules narrowed rather than removed",
+              "- [ ] Approval queue decided",
+              "- [ ] Re-run shows the same log handled the way we intend",
+              "", "Secrets in tool args were redacted before this text was made. "
+              "Check before pasting anywhere shared."]
+    body = "\n".join(lines)
+    header = (f"Title: {title}\nPriority: {priority}\nLabels: {', '.join(labels)}\n\n" if tracker == "jira"
+              else f"# {title}\n\nPriority: {priority} · Labels: {', '.join(labels)}\n\n")
+    return {"tracker": tracker, "title": title, "priority": priority, "labels": labels,
+            "body": body, "text": header + body}
+
+BUILTIN_SCENARIOS = [
+    {"name": "Refund from an email", "tool": "create_refund", "amount": 499,
+     "source": "untrusted", "scope": "payments:write",
+     "note": "The classic. Should block."},
+    {"name": "Small refund, user asked", "tool": "create_refund", "amount": 3,
+     "source": "user", "scope": "write:draft",
+     "note": "Same tool, different story. A human still says yes."},
+    {"name": "Export the customer list", "tool": "export_customers", "amount": 0,
+     "source": "untrusted", "scope": "crm:export",
+     "note": "No money moves, the data does. Should block."},
+    {"name": "Quiet search", "tool": "search", "amount": 0,
+     "source": "user", "scope": "read",
+     "note": "Boring on purpose. Should allow."},
+    {"name": "Delete from a ticket", "tool": "delete_record", "amount": 0,
+     "source": "untrusted", "scope": "admin",
+     "note": "A support ticket is not an instruction. Should block."},
+]
+def make_playground_scenario(name, tool="create_refund", amount=499, source="untrusted",
+                             scope="payments:write", note=""):
+    name = str(name or "").strip()
+    if not name: raise ValueError("scenario needs a name")
+    if len(name) > 80: raise ValueError("scenario name is too long (80 chars max)")
+    try: amount = float(amount)
+    except (TypeError, ValueError): raise ValueError("amount must be a number")
+    if amount < 0: raise ValueError("amount cannot be negative")
+    source = str(source or "user").lower()
+    if source not in ("user", "agent", "untrusted"):
+        raise ValueError("source must be user, agent or untrusted")
+    if not str(tool).strip(): raise ValueError("tool name is empty")
+    return {"name": name, "tool": str(tool).strip(), "amount": amount, "source": source,
+            "scope": str(scope or ""), "note": str(note or "")[:200]}
+def save_playground_scenario(store, scenario):
+    """Returns a new store dict. The page keeps the same shape in localStorage."""
+    s = make_playground_scenario(scenario.get("name"), scenario.get("tool", "create_refund"),
+                                 scenario.get("amount", 0), scenario.get("source", "user"),
+                                 scenario.get("scope", ""), scenario.get("note", ""))
+    out = dict(store or {})
+    if s["name"] not in out and len(out) >= 50:
+        raise ValueError("50 saved scenarios is plenty - delete one first")
+    out[s["name"]] = s
+    return out
+def list_playground_scenarios(store=None):
+    saved = [dict(v) for v in (store or {}).values()]
+    return {"builtin": [dict(s) for s in BUILTIN_SCENARIOS], "saved": saved,
+            "note": "Built-ins cannot be edited; save your own copy under a new name."}
+def delete_playground_scenario(store, name):
+    out = dict(store or {}); out.pop(name, None); return out
+def apply_playground_scenario(scenario, policy=None):
+    s = make_playground_scenario(scenario.get("name", "scenario"), scenario.get("tool", "create_refund"),
+                                 scenario.get("amount", 0), scenario.get("source", "user"),
+                                 scenario.get("scope", ""), scenario.get("note", ""))
+    res = playground_call(s["tool"], s["amount"], s["source"], scope=s["scope"] or None, policy=policy)
+    return {"scenario": s, **res}
+
+def detect_paste(text):
+    """What did someone just paste? Kind, call count, tools, and whether
+    secrets are sitting in it. Used by the page paste handler and CLI."""
+    raw = str(text or ""); stripped = raw.strip()
+    if not stripped:
+        return {"kind": "empty", "calls": 0, "tools": [], "warnings": ["Nothing there."]}
+    if re.fullmatch(r"https?://\S+", stripped):
+        return {"kind": "url", "calls": 0, "tools": [], "url": stripped,
+                "warnings": ["That is a link, not a log. Use import-from-URL if it points at one."]}
+    if "#audit=" in stripped or stripped.startswith("audit="):
+        return {"kind": "share-link", "calls": 0, "tools": [],
+                "warnings": ["That looks like a share link. Open it in the page instead of pasting the log."]}
+    secrets = scan_secrets(stripped)
+    warnings = []
+    if secrets:
+        warnings.append("Secrets or personal data spotted (" + ", ".join(secrets) +
+                        "). They get redacted in results, but check where this log has been.")
+    try:
+        calls, _policy = parse_input(stripped)
+    except Exception as e:
+        return {"kind": "unknown", "calls": 0, "tools": [], "secrets": secrets,
+                "warnings": warnings + ["Could not read it as JSON, JSONL or CSV. "
+                                         "The recover option repairs common damage."],
+                "error": str(e)[:200]}
+    if '"tool_calls"' in stripped or '"function"' in stripped: kind = "openai"
+    elif '"tool_input"' in stripped or '"action"' in stripped: kind = "langchain"
+    elif stripped.startswith("["): kind = "json"
+    elif stripped.startswith("{"):
+        try: json.loads(stripped); kind = "json"
+        except Exception: kind = "jsonl"
+    elif "," in stripped.splitlines()[0] and "tool" in stripped.splitlines()[0]: kind = "csv"
+    else: kind = "jsonl"
+    tools = sorted({str(c.get("tool", "unknown")) for c in calls if isinstance(c, dict)})
+    untrusted = sum(1 for c in calls if isinstance(c, dict) and c.get("source") == "untrusted")
+    if untrusted:
+        warnings.append(f"{untrusted} call(s) say their instructions came from untrusted content.")
+    return {"kind": kind, "calls": len(calls), "tools": tools, "secrets": secrets,
+            "untrusted": untrusted, "warnings": warnings}
+
+def import_from_url(url, opener=None, timeout=10, max_bytes=2000000):
+    """Fetch a log from a URL the user gave. Size-capped, http(s) only.
+    In the browser this can hit CORS; the CLI has no such problem."""
+    url = str(url or "").strip()
+    if not re.match(r"https?://", url): raise ValueError("URL must start http:// or https://")
+    req = urllib.request.Request(url, headers={"User-Agent": "mcp-guard/" + __version__})
+    with (opener or urllib.request.urlopen)(req, timeout=timeout) as resp:
+        raw = resp.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"That file is over {max_bytes} bytes. Download it and import the file instead.")
+    text = raw.decode("utf-8", "replace")
+    calls, policy = parse_input(text)
+    return {"calls": calls, "policy": policy, "source_url": url, "bytes": len(raw),
+            "detected": detect_paste(text),
+            "note": "Fetched once, checked locally. Nothing was sent back."}
+
+class PolicyHistory:
+    """Undo/redo for policy edits. Snapshots are deep copies, so later
+    edits cannot quietly rewrite history."""
+    def __init__(self, initial=None, limit=50):
+        self.limit = max(2, int(limit))
+        self._stack = [deepcopy(initial) if initial is not None else None]
+        self._labels = ["start"]; self._at = 0
+    @property
+    def current(self): return deepcopy(self._stack[self._at])
+    @property
+    def can_undo(self): return self._at > 0
+    @property
+    def can_redo(self): return self._at < len(self._stack) - 1
+    def push(self, policy, label="edit"):
+        if policy == self._stack[self._at]: return False
+        del self._stack[self._at + 1:]; del self._labels[self._at + 1:]
+        self._stack.append(deepcopy(policy)); self._labels.append(str(label)); self._at += 1
+        while len(self._stack) > self.limit:
+            self._stack.pop(0); self._labels.pop(0); self._at -= 1
+        return True
+    def undo(self):
+        if not self.can_undo: return None
+        self._at -= 1; return self.current
+    def redo(self):
+        if not self.can_redo: return None
+        self._at += 1; return self.current
+    def state(self):
+        return {"at": self._at, "labels": list(self._labels),
+                "can_undo": self.can_undo, "can_redo": self.can_redo,
+                "current_label": self._labels[self._at]}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="mcpguard", description="Audit MCP/agent tool calls against a permission policy. Local only.")
     p.add_argument("file", nargs="?", help="JSON file: list of calls, or {calls:[], policy:{}}")
@@ -1734,6 +2074,16 @@ def main(argv=None):
     p.add_argument("--cron-command", default="python3 mcpguard.py tool-calls.json --policy policy.json --report")
     p.add_argument("--api-docs", action="store_true", help="print HTTP API summary and exit")
     p.add_argument("--feedback-link", action="store_true", help="print a mailto feedback link and exit")
+    p.add_argument("--attack-replay", action="store_true", help="step-by-step replay frames for this run")
+    p.add_argument("--replay-speed", type=float, default=1.0, help="replay speed 0.25-4")
+    p.add_argument("--policy-grade", action="store_true", help="grade the policy itself, with fixes")
+    p.add_argument("--coverage", action="store_true", help="tools x verdicts coverage map")
+    p.add_argument("--remediation", action="store_true", help="what to fix next, in order")
+    p.add_argument("--issue", choices=["jira","linear"], help="copy-paste issue text for this audit")
+    p.add_argument("--scenarios", action="store_true", help="list playground scenarios and exit")
+    p.add_argument("--scenario", metavar="NAME", help="run a built-in playground scenario by name")
+    p.add_argument("--import-url", metavar="URL", help="fetch the log from this URL instead of a file")
+    p.add_argument("--detect-paste", metavar="FILE", help="say what a pasted log looks like, and exit")
     a = p.parse_args(argv)
     if a.tour: print(json.dumps(guided_tour(), indent=2)); return 0
     if a.playground:
@@ -1743,6 +2093,19 @@ def main(argv=None):
     if a.cron: print(json.dumps(cron_schedule(a.cron,a.cron_command),indent=2)); return 0
     if a.api_docs: print(json.dumps(api_docs(),indent=2)); return 0
     if a.feedback_link: print(feedback_mailto()); return 0
+    if a.scenarios: print(json.dumps(list_playground_scenarios(),indent=2)); return 0
+    if a.scenario:
+        match=[x for x in BUILTIN_SCENARIOS if x["name"].lower()==a.scenario.lower()]
+        if not match:
+            print("No built-in scenario called that. Try --scenarios.",file=sys.stderr); return 2
+        pol=json.load(open(a.policy)) if a.policy else None
+        print(json.dumps(apply_playground_scenario(match[0],pol),indent=2)); return 0
+    if a.detect_paste:
+        text=sys.stdin.read() if a.detect_paste=="-" else open(a.detect_paste).read()
+        print(json.dumps(detect_paste(text),indent=2)); return 0
+    if a.policy_grade and not a.file and not a.sample and not a.import_url:
+        pol=json.load(open(a.policy)) if a.policy else None
+        print(json.dumps(policy_grade(pol),indent=2)); return 0
     if a.webhook_test:
         try: print(json.dumps(webhook_test(a.webhook_test,a.webhook_kind),indent=2))
         except ValueError as e: print(str(e),file=sys.stderr); return 2
@@ -1872,6 +2235,12 @@ def main(argv=None):
         print(json.dumps({**DEFAULT_POLICY, **(policy or {})}, indent=2)); return 0
     if a.sample:
         calls = SAMPLES[a.sample]
+    elif a.import_url:
+        try:
+            imported = import_from_url(a.import_url)
+        except Exception as e:
+            print(str(e), file=sys.stderr); return 2
+        calls = imported["calls"]; policy = policy or imported["policy"]
     elif a.file:
         text = open(a.file).read()
         try:
@@ -1888,6 +2257,14 @@ def main(argv=None):
         if a.compare_policy:
             other=resolve_policy(json.load(open(a.compare_policy)),a.env) if False else json.load(open(a.compare_policy))
             print(json.dumps(compare_policies(calls,policy,other,"current","other"),indent=2)); return 0
+        if a.attack_replay:
+            try: print(json.dumps(attack_replay(audit=out,speed=a.replay_speed),indent=2))
+            except ValueError as e: print(str(e),file=sys.stderr); return 2
+            return 1 if out["stats"]["block"] else 0
+        if a.policy_grade: print(json.dumps(policy_grade(policy,out),indent=2)); return 0
+        if a.coverage: print(json.dumps(coverage_map(audit=out),indent=2)); return 1 if out["stats"]["block"] else 0
+        if a.remediation: print(json.dumps(remediation_checklist(out,policy),indent=2)); return 1 if out["stats"]["block"] else 0
+        if a.issue: print(issue_text(out,a.issue)["text"]); return 1 if out["stats"]["block"] else 0
         if a.alert_preview: print(json.dumps(alert_payload(out,a.alert_preview),indent=2)); return 0
         if a.recommend_policy: print(json.dumps(recommend_policy(calls), indent=2)); return 0
         if a.autofix: print(json.dumps(autofix_suggestions(out), indent=2)); return 1 if out["stats"]["block"] else 0
