@@ -4,7 +4,6 @@
 
 MCP Guard is a local permission proxy + audit vault for AI agent / MCP tool calls. Every proposed tool call is checked against your policy — allow, approve, or block — with dollar caps, rate caps, scope checks, secret redaction, and a provenance audit trail. It runs on your machine. Your keys and logs never leave it.
 
-![MCP Guard](social-preview.png)
 
 **Live demo:** https://amanvicky.github.io/mcp-guard/ — one-click attack demo, no install.
 
