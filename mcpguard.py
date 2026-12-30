@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = "1.5.0"
+__version__ = "2.0.0"
 """mcp-guard - checks agent tool calls against a local policy.
 Runs locally. One-time premium licence, no subscription.
 """
@@ -108,7 +108,7 @@ def evaluate(calls, policy=None, premium=False):
         verb = tool.lower()
         if policy["block_untrusted_destructive"] and source == "untrusted" and any(d in verb for d in DESTRUCTIVE):
             verdict = "block"; reasons.append("destructive tool triggered by untrusted content (possible prompt injection)")
-        if source == "untrusted" and verdict == "allow":
+        if source == "untrusted" and verdict == "allow" and not policy.get("allow_untrusted"):
             verdict = "approve"; reasons.append("untrusted source: escalated allow -> approve")
         if verdict == "allow" and not reasons:
             reasons.append("allowed by policy")
@@ -139,7 +139,7 @@ def evaluate(calls, policy=None, premium=False):
                     bk = (kind, key, day) if kind != "day" else (kind, day)
                     budget_spend[bk] = round(budget_spend.get(bk, 0) + cost, 4)
         findings = scan_secrets(args)
-        if findings and source == "untrusted" and verdict == "allow":
+        if findings and source == "untrusted" and verdict == "allow" and not policy.get("allow_untrusted"):
             verdict = "approve"; reasons.append("secret/PII in args from untrusted content: " + ", ".join(findings))
         if verdict != "block":
             spend += cost
@@ -149,7 +149,7 @@ def evaluate(calls, policy=None, premium=False):
                         "note": tool_opts.get("note"), "quiet": bool(tool_opts.get("quiet")),
                         "provenance": call.get("provenance", source), "session": call.get("session") or call.get("run_id") or "default",
                         "timestamp": call.get("timestamp") or call.get("ts"),
-                        "user": str(call.get("user") or "default"), "findings": findings,
+                        "user": str(call.get("user") or "default"), "agent": str(call.get("agent") or "main"), "findings": findings,
                         "approval_expires_at": approval_expiry(call, policy) if verdict == "approve" else None})
     stats = {v: sum(1 for r in results if r["verdict"] == v) for v in ("allow", "approve", "block")}
     anomalies = detect_anomalies(calls, results, policy)
@@ -1353,6 +1353,8 @@ def snippet(name):
              "command": "python3 mcpguard.py --attacks", "problemMatcher": []},
             {"label": "mcp-guard: doctor", "type": "shell",
              "command": "python3 mcpguard.py --doctor", "problemMatcher": []}]}, indent=2) + "\n"
+    if name == "policy-ci":
+        return policy_ci_workflow()
     raise ValueError("unknown snippet: " + str(name))
 
 
@@ -1943,6 +1945,389 @@ def import_from_url(url, opener=None, timeout=10, max_bytes=2000000):
             "detected": detect_paste(text),
             "note": "Fetched once, checked locally. Nothing was sent back."}
 
+# --- v2.0: live monitor, CI badge, session graph, blast radius,
+# approval phone view, markdown report, audit search, views, palette ---
+def _entry_verdict(e):
+    v = e.get("final_verdict") or e.get("verdict") or "approve"
+    return v if v in ("allow", "approve", "block") else "approve"
+
+def monitor_snapshot(entries, since=0, limit=50):
+    """One poll of an audit log. The page calls this shape every few
+    seconds; the CLI prints it. `since` is how many lines you have
+    already seen, so a poll only returns what is new."""
+    entries = list(entries or [])
+    since = max(0, int(since or 0))
+    rotated = since > len(entries)  # log was truncated/rotated under us
+    if rotated: since = 0
+    limit = max(1, min(int(limit or 50), 500))
+    fresh = entries[since:]
+    stats = {v: sum(1 for e in entries if _entry_verdict(e) == v)
+             for v in ("allow", "approve", "block")}
+    pending = [e for e in entries
+               if _entry_verdict(e) == "approve" and not e.get("decision")]
+    def slim(e, i):
+        return {"at": since + i, "tool": e.get("tool", "unknown"),
+                "verdict": _entry_verdict(e), "source": e.get("source", "agent"),
+                "agent": e.get("agent") or "main",
+                "session": e.get("session") or e.get("run_id") or "default",
+                "user": str(e.get("user") or "default"),
+                "reasons": e.get("reasons", []),
+                "ts": e.get("timestamp") or e.get("ts"),
+                "decision": e.get("decision")}
+    return {"total": len(entries), "stats": stats, "pending_approvals": len(pending),
+            "new": [slim(e, i) for i, e in enumerate(fresh[:limit])],
+            "new_count": len(fresh), "next_since": len(entries),
+            "rotated": rotated,
+            "last_ts": (entries[-1].get("timestamp") or entries[-1].get("ts")) if entries else None,
+            "note": "Poll again with since=next_since. Nothing here leaves the machine."}
+
+def poll_audit_file(path, since=0, limit=50):
+    """Read an audit JSONL file once and snapshot it. Bad lines are
+    counted, not fatal - a half-written last line is normal."""
+    entries, bad = [], 0
+    try:
+        lines = open(path).read().splitlines()
+    except FileNotFoundError:
+        return {**monitor_snapshot([], since, limit), "path": str(path),
+                "missing": True, "bad_lines": 0,
+                "note": "No audit file yet. Start the proxy and it will appear."}
+    for line in lines:
+        if not line.strip(): continue
+        try: entries.append(json.loads(line))
+        except ValueError: bad += 1
+    return {**monitor_snapshot(entries, since, limit), "path": str(path),
+            "missing": False, "bad_lines": bad}
+
+def policy_ci_workflow(cases="examples/policy-tests.json", policy="policy.json"):
+    """Policy as code: the rules and their tests live in the repo, CI
+    fails when a rule change breaks an expectation."""
+    return ("name: policy tests\n"
+            "on: [push, pull_request]\n"
+            "jobs:\n"
+            "  policy:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@v4\n"
+            "      - uses: actions/setup-python@v5\n"
+            "        with: {python-version: '3.12'}\n"
+            "      # a red build means a rule change broke an expectation\n"
+            f"      - run: python3 mcpguard.py --test-policy {cases} --policy {policy}\n"
+            "      - run: python3 mcpguard.py --attacks --policy " + policy + "\n"
+            f"      - run: python3 mcpguard.py --ci-badge {cases} --policy {policy} >> \"$GITHUB_STEP_SUMMARY\"\n")
+
+def ci_policy_badge(cases, policy=None):
+    """Run the policy tests and make a badge out of the result."""
+    cases = cases["cases"] if isinstance(cases, dict) else list(cases or [])
+    res = run_policy_tests(cases, policy)
+    total = res["passed"] + res["failed"]
+    msg = f"policy tests {res['passed']}/{total}"
+    color = "2f9e44" if res["failed"] == 0 and total else "b00020"
+    return {"passed": res["passed"], "failed": res["failed"], "total": total,
+            "message": msg, "exit_code": 0 if res["failed"] == 0 else 1,
+            "markdown": badge_markdown(label="mcp-guard", message=msg, color=color),
+            "svg": badge_svg(msg, "#" + color),
+            "workflow": policy_ci_workflow(),
+            "cases": res["cases"],
+            "note": "Badge is a snapshot of this run. CI re-runs the tests on every push."}
+
+def _agent_of(row):
+    return str(row.get("agent") or "main")
+
+def session_graph(audit=None, calls=None, policy=None):
+    """Agents -> sessions -> tools, as data plus a plain SVG.
+    One agent doing everything looks different from five agents
+    sharing a session, and the picture shows it faster than a table."""
+    if audit is None:
+        if calls is None: raise ValueError("give calls or an audit")
+        audit = evaluate(calls, policy, premium=True)
+    results = audit.get("results", [])
+    agents, sessions, tools, edges = {}, {}, {}, {}
+    rank = {"allow": 0, "approve": 1, "block": 2}
+    for r in results:
+        agent, session, tool = _agent_of(r), str(r.get("session") or "default"), r["tool"]
+        for bucket, name in ((agents, agent), (sessions, session), (tools, tool)):
+            node = bucket.setdefault(name, {"name": name, "total": 0, "allow": 0,
+                                            "approve": 0, "block": 0})
+            node["total"] += 1; node[r["verdict"]] += 1
+        for kind, a, b in (("agent-session", agent, session),
+                           ("session-tool", session, tool)):
+            e = edges.setdefault((kind, a, b),
+                                 {"kind": kind, "from": a, "to": b, "calls": 0,
+                                  "worst": "allow"})
+            e["calls"] += 1
+            if rank[r["verdict"]] > rank[e["worst"]]: e["worst"] = r["verdict"]
+    cols = [("agent", agents, 16), ("session", sessions, 300), ("tool", tools, 584)]
+    pos, nodes = {}, []
+    for kind, bucket, x in cols:
+        names = sorted(bucket, key=lambda n: (-bucket[n]["block"],
+                                              -bucket[n]["approve"], n))
+        for i, name in enumerate(names):
+            y = 34 + i * 44
+            pos[(kind, name)] = (x, y)
+            nodes.append({"kind": kind, **bucket[name], "x": x, "y": y})
+    height = 34 + 44 * max([len(b) for _, b, _ in cols] + [1]) + 10
+    esc = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;")
+    color = {"allow": "#1c6b2a", "approve": "#c49000", "block": "#b00020"}
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="760" height="{height}" '
+             f'role="img" aria-label="Agents to sessions to tools">']
+    for e in edges.values():
+        a_kind, b_kind = e["kind"].split("-")
+        x1, y1 = pos[(a_kind, e["from"])]; x2, y2 = pos[(b_kind, e["to"])]
+        parts.append(f'<line x1="{x1 + 150}" y1="{y1}" x2="{x2}" y2="{y2}" '
+                     f'stroke="{color[e["worst"]]}" stroke-width="{1 + min(e["calls"], 5)}" opacity="0.65"/>')
+    for n in nodes:
+        worst = "block" if n["block"] else "approve" if n["approve"] else "allow"
+        parts.append(f'<rect x="{n["x"]}" y="{n["y"] - 15}" width="150" height="30" '
+                     f'fill="#fff" stroke="{color[worst]}"/>')
+        label = n["name"] if len(n["name"]) <= 20 else n["name"][:19] + "…"
+        parts.append(f'<text x="{n["x"] + 8}" y="{n["y"] + 4}" font-family="sans-serif" '
+                     f'font-size="12">{esc(label)} ({n["total"]})</text>')
+    parts.append("</svg>")
+    return {"agents": sorted(agents.values(), key=lambda n: n["name"]),
+            "sessions": sorted(sessions.values(), key=lambda n: n["name"]),
+            "tools": sorted(tools.values(), key=lambda n: n["name"]),
+            "nodes": nodes, "edges": sorted(edges.values(),
+                                             key=lambda e: (e["kind"], e["from"], e["to"])),
+            "svg": "\n".join(parts),
+            "note": "Line colour is the worst verdict on that path. Width is call count, capped."}
+
+def blast_radius(calls=None, policy=None, audit=None, tool=None, index=None):
+    """What gets through if the guard is off - or just off for one tool.
+    Spend, destructive calls, secrets in args, and who else is in the
+    sessions it touches. A what-if, not a prediction."""
+    if calls is None and audit is not None:
+        calls = [{"tool": r["tool"], "args": r.get("args") or {},
+                  "cost_usd": r.get("cost_usd", 0), "source": r.get("source"),
+                  "scope": r.get("scope"), "user": r.get("user"),
+                  "session": r.get("session"), "agent": r.get("agent")} for r in audit["results"]]
+    if calls is None: raise ValueError("give calls or an audit")
+    guarded = audit or evaluate(calls, policy, premium=True)
+    if index is not None:
+        index = int(index)
+        if not 0 <= index < len(calls): raise ValueError("index out of range")
+        tool = calls[index].get("tool")
+    loose_policy = deepcopy(policy) if policy else {}
+    tools = dict(loose_policy.get("tools") or DEFAULT_POLICY["tools"])
+    if tool:
+        tools[tool] = "allow"; loose_policy["tools"] = tools
+        loose_policy["block_untrusted_destructive"] = False
+        loose_policy["allow_untrusted"] = True
+        loose_policy["allowed_scopes"] = list(
+            {*(loose_policy.get("allowed_scopes") or DEFAULT_POLICY["allowed_scopes"]),
+             *[c.get("scope") for c in calls if c.get("tool") == tool and c.get("scope")]})
+        loose_policy["max_cost_per_call_usd"] = max(
+            float(loose_policy.get("max_cost_per_call_usd") or 5),
+            max([float(c.get("cost_usd", 0) or 0) for c in calls] + [0]))
+        loose_policy["max_cost_per_run_usd"] = max(
+            float(loose_policy.get("max_cost_per_run_usd") or 25),
+            sum(float(c.get("cost_usd", 0) or 0) for c in calls))
+    else:
+        loose_policy = {"tools": {}, "default_action": "allow",
+                        "max_cost_per_call_usd": 10 ** 9, "max_cost_per_run_usd": 10 ** 9,
+                        "max_calls_per_run": 10 ** 9,
+                        "allowed_scopes": sorted({c.get("scope") for c in calls if c.get("scope")}),
+                        "block_untrusted_destructive": False, "allow_untrusted": True, "redact_secrets": True}
+    loose = evaluate(calls, loose_policy, premium=True)
+    newly = [r for r, g in zip(loose["results"], guarded["results"])
+             if g["verdict"] != "allow" and r["verdict"] == "allow"
+             and (tool is None or r["tool"] == tool)]
+    touched_sessions = sorted({str(r.get("session") or "default") for r in newly})
+    newly_at = {r["index"] for r in newly}
+    downstream = [r for r in guarded["results"]
+                  if str(r.get("session") or "default") in touched_sessions
+                  and r["index"] not in newly_at]
+    return {"scope": f"tool:{tool}" if tool else "guard-off",
+            "index": index,
+            "guarded_stats": guarded["stats"], "unguarded_stats": loose["stats"],
+            "newly_allowed": [{"index": r["index"], "tool": r["tool"],
+                               "was": guarded["results"][r["index"]]["verdict"],
+                               "cost_usd": r["cost_usd"], "source": r["source"],
+                               "session": r.get("session"), "agent": _agent_of(r)}
+                              for r in newly],
+            "extra_spend_usd": round(sum(r["cost_usd"] for r in newly), 4),
+            "destructive": sum(1 for r in newly
+                                if any(d in r["tool"].lower() for d in DESTRUCTIVE)),
+            "untrusted": sum(1 for r in newly if r["source"] == "untrusted"),
+            "secrets_in_args": sorted({f for r in newly for f in r.get("findings", [])}),
+            "sessions_touched": touched_sessions,
+            "users_touched": sorted({r.get("user", "default") for r in newly}),
+            "agents_touched": sorted({_agent_of(r) for r in newly}),
+            "downstream_calls_in_those_sessions": len(downstream),
+            "risk_guarded": risk_score(guarded), "risk_unguarded": risk_score(loose),
+            "note": "Same log, looser rules. It shows what the policy is holding back, "
+                    "not what an attacker would do next."}
+
+def approval_mobile_view(audit):
+    """Pending approvals as one narrow page with big targets, for the
+    phone in a pocket. Static on purpose: deciding still happens in
+    the queue or the webhook, this just makes reading easy."""
+    import html as _h
+    pending = [r for r in audit.get("results", []) if r["verdict"] == "approve"
+               and not r.get("decision")]
+    cards = []
+    for r in pending:
+        cards.append(
+            '<div class="card"><p class="tool">' + _h.escape(r["tool"]) + "</p>"
+            + "<p>" + _h.escape("; ".join(r.get("reasons", []))) + "</p>"
+            + "<p class=\"meta\">from " + _h.escape(str(r.get("provenance") or r.get("source")))
+            + " · session " + _h.escape(str(r.get("session") or "default")) + "</p>"
+            + "<pre>" + _h.escape(json.dumps(r.get("args") or {}, indent=2)) + "</pre>"
+            + '<p class="meta">Decide in the approval queue or via your approval webhook. '
+              "This page only shows the call.</p></div>")
+    body = "\n".join(cards) or '<div class="card"><p>Nothing waiting. Good.</p></div>'
+    page = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<title>Approvals waiting - mcp-guard</title><style>"
+            "body{font:17px/1.5 -apple-system,sans-serif;margin:0;background:#faf9f6;color:#222}"
+            "main{max-width:480px;margin:0 auto;padding:16px}"
+            ".card{background:#fff;border:1px solid #ddd;border-left:5px solid #c49000;"
+            "padding:16px;margin:12px 0}.tool{font-size:22px;font-weight:650;margin:0}"
+            ".meta{color:#666;font-size:14px}pre{background:#f1efe9;padding:10px;overflow:auto}"
+            "</style></head><body><main><h1>" + str(len(pending))
+            + " waiting on a human</h1>" + body + "</main></body></html>")
+    return {"pending": len(pending),
+            "calls": [{"index": r["index"], "tool": r["tool"],
+                       "reasons": r.get("reasons", []),
+                       "provenance": r.get("provenance"),
+                       "session": r.get("session")} for r in pending],
+            "html": page,
+            "note": "Reading view only. Approving happens in the queue or webhook, "
+                    "so a forwarded file cannot approve anything."}
+
+def markdown_report(audit, obsidian=False, title=None):
+    """The audit as markdown you can keep. Obsidian flavour adds
+    frontmatter, tags and a callout; the facts are the same."""
+    risk = risk_score(audit); st = audit["stats"]
+    title = title or "mcp-guard audit"
+    lines = []
+    if obsidian:
+        lines += ["---", f"title: {title}", "tags: [mcp-guard, agent-safety]",
+                  f"risk: {risk['score']}", f"blocked: {st['block']}",
+                  f"waiting: {st['approve']}", "---", ""]
+    lines += [f"# {title}", ""]
+    if obsidian and st["block"]:
+        lines += [f"> [!warning] {st['block']} call(s) blocked",
+                  "> Read those first, before loosening any rule.", ""]
+    lines += [f"Risk **{risk['score']}/100** ({risk['level']}). "
+              f"{st['block']} blocked, {st['approve']} need approval, "
+              f"{st['allow']} allowed, of {audit.get('total', len(audit['results']))} calls.",
+              "", "## Calls", "",
+              "| # | tool | verdict | source | session | why |",
+              "|---|---|---|---|---|---|"]
+    for r in audit["results"]:
+        why = "; ".join(r.get("reasons", [])).replace("|", "/")
+        tool = f"[[{r['tool']}]]" if obsidian else f"`{r['tool']}`"
+        lines.append(f"| {r['index']} | {tool} | {r['verdict']} | {r['source']} "
+                     f"| {r.get('session') or 'default'} | {why} |")
+    lines += ["", "## Fix next", ""]
+    for item in remediation_checklist(audit)["items"]:
+        lines.append(f"- [ ] ({item['priority']}) {item['title']} - {item['detail']}")
+    lines += ["", "Secrets in tool args were redacted before this was written. "
+                  "Rules, not a model - this says what the policy did."]
+    return "\n".join(lines) + "\n"
+
+def search_audits(audits, query="", verdict=None, tool=None, limit=100):
+    """Search across saved audits. Every word in the query must appear
+    somewhere in the call (tool, reasons, provenance, user, session)."""
+    words = [w.lower() for w in str(query or "").split() if w]
+    hits = []
+    for a in audits or []:
+        label = a.get("label") or a.get("when") or "audit"
+        rows = a.get("results") or (a.get("audit") or {}).get("results") or []
+        for r in rows:
+            if verdict and r.get("verdict") != verdict: continue
+            if tool and r.get("tool") != tool: continue
+            hay = " ".join([str(r.get("tool", "")), str(r.get("verdict", "")),
+                            str(r.get("source", "")), str(r.get("provenance", "")),
+                            str(r.get("user", "")), str(r.get("session", "")),
+                            _agent_of(r), "; ".join(r.get("reasons", [])),
+                            json.dumps(r.get("args") or {}, default=str)]).lower()
+            if words and not all(w in hay for w in words): continue
+            hits.append({"audit": label, "index": r.get("index"), "tool": r.get("tool"),
+                         "verdict": r.get("verdict"), "source": r.get("source"),
+                         "session": r.get("session"), "agent": _agent_of(r),
+                         "why": "; ".join(r.get("reasons", []))})
+            if len(hits) >= max(1, int(limit or 100)):
+                return {"query": query, "hits": hits, "count": len(hits),
+                        "truncated": True}
+    return {"query": query, "hits": hits, "count": len(hits), "truncated": False,
+            "note": "Searched saved audits only. Args were already redacted when saved."}
+
+BUILTIN_VIEWS = [
+    {"name": "Blocked only", "filters": {"verdict": "block"}},
+    {"name": "Waiting on a human", "filters": {"verdict": "approve"}},
+    {"name": "Came from untrusted content", "filters": {"source": "untrusted"}},
+    {"name": "Most expensive first", "filters": {"sort": "cost"}},
+    {"name": "Grouped by session", "filters": {"group": "session"}},
+]
+_VIEW_KEYS = {"verdict", "source", "user", "query", "sort", "group", "show_quiet"}
+
+def make_saved_view(name, filters=None):
+    name = str(name or "").strip()
+    if not name: raise ValueError("a view needs a name")
+    clean = {k: v for k, v in (filters or {}).items()
+             if k in _VIEW_KEYS and v not in (None, "")}
+    if clean.get("verdict") not in (None, "allow", "approve", "block"):
+        raise ValueError("verdict filter must be allow, approve or block")
+    return {"name": name, "filters": clean}
+
+def save_view(store, view):
+    view = make_saved_view(view.get("name"), view.get("filters"))
+    out = dict(store or {}); out[view["name"]] = view; return out
+
+def list_saved_views(store=None):
+    return {"builtin": BUILTIN_VIEWS,
+            "saved": sorted((store or {}).values(), key=lambda v: v["name"])}
+
+COMMANDS = [
+    {"id": "demo", "title": "Run the refund sample", "hint": "see a bad call get blocked",
+     "target": "#audit", "keys": "demo sample refund block try"},
+    {"id": "audit", "title": "Check my own log", "hint": "paste or import tool calls",
+     "target": "#audit", "keys": "audit log paste import run check"},
+    {"id": "playground", "title": "Try to get one past it", "hint": "edit an attack, verdict updates live",
+     "target": "#playground", "keys": "playground attack edit try bypass"},
+    {"id": "monitor", "title": "Watch the live monitor", "hint": "poll an audit log as calls land",
+     "target": "#monitor", "keys": "monitor live watch poll tail realtime"},
+    {"id": "approvals", "title": "Clear the approval queue", "hint": "calls waiting on a human",
+     "target": "#approvals", "keys": "approve queue human pending decide phone"},
+    {"id": "graph", "title": "See the session graph", "hint": "agents to sessions to tools",
+     "target": "#graphBox", "keys": "graph sessions agents map picture"},
+    {"id": "blast", "title": "Blast radius: guard off", "hint": "what gets through without the rules",
+     "target": "#blastBox", "keys": "blast radius off risk what if remove"},
+    {"id": "history", "title": "Search saved audits", "hint": "find a call across old runs",
+     "target": "#history", "keys": "search history saved audits find old"},
+    {"id": "views", "title": "Saved views", "hint": "blocked only, waiting, untrusted",
+     "target": "#views", "keys": "views filters saved blocked waiting"},
+    {"id": "ci", "title": "Policy tests in CI", "hint": "badge and workflow for the repo",
+     "target": "#ci", "keys": "ci badge github actions policy tests code"},
+    {"id": "export-md", "title": "Export markdown report", "hint": "Obsidian-ready, redacted",
+     "target": "#audit", "keys": "export markdown obsidian report notes download"},
+    {"id": "install", "title": "Install it", "hint": "one command, then --init",
+     "target": "#install", "keys": "install download setup pip docker"},
+    {"id": "premium", "title": "Premium, one-time", "hint": "limits gone, reporting and team bits",
+     "target": "#upgrade", "keys": "premium licence key unlock pay once"},
+    {"id": "settings", "title": "Settings", "hint": "theme, redaction, export format",
+     "target": "#settings", "keys": "settings theme options redaction"},
+    {"id": "feedback", "title": "Report a call that got past", "hint": "opens your mail app",
+     "target": "#feedback", "keys": "feedback bug hole report mail"},
+]
+
+def command_palette(query=""):
+    """Ctrl+K list. Plain substring + word matching, best first.
+    The page runs the chosen command; the CLI just prints the list."""
+    q = str(query or "").strip().lower()
+    if not q: return {"query": query, "commands": COMMANDS}
+    scored = []
+    for c in COMMANDS:
+        hay = (c["title"] + " " + c["hint"] + " " + c["keys"]).lower()
+        words = q.split()
+        if all(w in hay for w in words):
+            score = sum(3 if w in c["title"].lower() else 1 for w in words)
+            scored.append((score, c))
+    scored.sort(key=lambda x: -x[0])
+    return {"query": query, "commands": [c for _, c in scored]}
+
+
 class PolicyHistory:
     """Undo/redo for policy edits. Snapshots are deep copies, so later
     edits cannot quietly rewrite history."""
@@ -2050,7 +2435,7 @@ def main(argv=None):
     p.add_argument("--badge-svg", action="store_true", help="print an SVG badge for this audit")
     p.add_argument("--diff-audit", metavar="FILE", help="compare this run against a saved audit JSON")
     p.add_argument("--what-if", metavar="JSON", help='try changes without saving, e.g. {"cap_call": 1}')
-    p.add_argument("--snippet", choices=["github-action","pre-commit","vscode"], help="print a wiring snippet and exit")
+    p.add_argument("--snippet", choices=["github-action","pre-commit","vscode","policy-ci"], help="print a wiring snippet and exit")
     p.add_argument("--checklist", action="store_true", help="print the getting-started checklist and exit")
     p.add_argument("--tour", action="store_true", help="print the guided first-run tour and exit")
     p.add_argument("--sample-data", nargs="?", const="", metavar="NAME", help="list sample data sets, or print one as JSON")
@@ -2084,7 +2469,32 @@ def main(argv=None):
     p.add_argument("--scenario", metavar="NAME", help="run a built-in playground scenario by name")
     p.add_argument("--import-url", metavar="URL", help="fetch the log from this URL instead of a file")
     p.add_argument("--detect-paste", metavar="FILE", help="say what a pasted log looks like, and exit")
+    p.add_argument("--monitor", metavar="AUDIT.jsonl", help="poll an audit log once and print what is new")
+    p.add_argument("--monitor-since", type=int, default=0, help="lines already seen, for --monitor")
+    p.add_argument("--monitor-limit", type=int, default=50, help="max new entries per poll")
+    p.add_argument("--ci-badge", metavar="CASES.json", help="run policy tests, print badge + result")
+    p.add_argument("--ci-workflow", action="store_true", help="print the policy-tests CI workflow and exit")
+    p.add_argument("--session-graph", action="store_true", help="agents -> sessions -> tools, data + SVG")
+    p.add_argument("--blast-radius", nargs="?", const="", metavar="TOOL", help="what gets through with the guard off (or off for TOOL)")
+    p.add_argument("--approval-mobile", action="store_true", help="pending approvals as a narrow phone page")
+    p.add_argument("--markdown-report", action="store_true", help="audit as markdown you can keep")
+    p.add_argument("--obsidian", action="store_true", help="markdown report with Obsidian frontmatter/tags")
+    p.add_argument("--search-audits", metavar="WORDS", help="search saved audits (file = JSON list) or this run")
+    p.add_argument("--saved-views", action="store_true", help="list built-in saved views and exit")
+    p.add_argument("--palette", nargs="?", const="", metavar="WORDS", help="command palette list, optionally filtered")
     a = p.parse_args(argv)
+    if a.ci_workflow: print(policy_ci_workflow(), end=""); return 0
+    if a.saved_views: print(json.dumps(list_saved_views(), indent=2)); return 0
+    if a.palette is not None: print(json.dumps(command_palette(a.palette), indent=2)); return 0
+    if a.monitor:
+        print(json.dumps(poll_audit_file(a.monitor, a.monitor_since, a.monitor_limit), indent=2)); return 0
+    if a.ci_badge:
+        cases = json.load(open(a.ci_badge))
+        pol = json.load(open(a.policy)) if a.policy else None
+        out = ci_policy_badge(cases, pol)
+        print(out["markdown"]); print(json.dumps({k: out[k] for k in
+              ("passed", "failed", "total", "message", "note")}, indent=2))
+        return out["exit_code"]
     if a.tour: print(json.dumps(guided_tour(), indent=2)); return 0
     if a.playground:
         pol=json.load(open(a.policy)) if a.policy else None
@@ -2254,6 +2664,21 @@ def main(argv=None):
         p.print_help(); return 1
     try:
         out = evaluate(calls, policy, premium=premium)
+        if a.session_graph:
+            print(json.dumps(session_graph(audit=out), indent=2))
+            return 1 if out["stats"]["block"] else 0
+        if a.blast_radius is not None:
+            print(json.dumps(blast_radius(calls=calls, policy=policy, audit=out,
+                                          tool=a.blast_radius or None), indent=2))
+            return 1 if out["stats"]["block"] else 0
+        if a.approval_mobile:
+            print(approval_mobile_view(out)["html"]); return 0
+        if a.markdown_report or a.obsidian:
+            sys.stdout.write(markdown_report(out, obsidian=a.obsidian))
+            return 1 if out["stats"]["block"] else 0
+        if a.search_audits is not None:
+            print(json.dumps(search_audits([{"label": "this run", "results": out["results"]}],
+                                           a.search_audits), indent=2)); return 0
         if a.compare_policy:
             other=resolve_policy(json.load(open(a.compare_policy)),a.env) if False else json.load(open(a.compare_policy))
             print(json.dumps(compare_policies(calls,policy,other,"current","other"),indent=2)); return 0

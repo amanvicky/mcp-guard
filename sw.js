@@ -1,5 +1,5 @@
 // mcp-guard offline cache. Page files only - your logs never leave the browser.
-const CACHE = "mcp-guard-v1.5.0";
+const CACHE = "mcp-guard-v2.0.0";
 const FILES = ["./", "index.html", "style.css", "app.js", "api.html", "changelog.html", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

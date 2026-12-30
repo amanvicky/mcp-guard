@@ -68,10 +68,10 @@ function evaluate(calls,p){let spend=0;const bSpend={};return calls.map((c,i)=>{
  if(spend+cost>p.max_cost_per_run_usd){verdict="block";reasons.push("run spend cap exceeded");}
  if(i>=p.max_calls_per_run){verdict="block";reasons.push("rate cap exceeded");}
  if(p.block_untrusted_destructive&&source==="untrusted"&&DESTRUCTIVE.some(d=>tool.toLowerCase().includes(d))){verdict="block";reasons.push("destructive tool from untrusted content (possible prompt injection)");}
- if(source==="untrusted"&&verdict==="allow"){verdict="approve";reasons.push("untrusted source: allow escalated to approve");}
+ if(source==="untrusted"&&verdict==="allow"&&!p.allow_untrusted){verdict="approve";reasons.push("untrusted source: allow escalated to approve");}
  if(verdict==="allow"&&!reasons.length)reasons.push("allowed by policy");
  if(verdict!=="block")spend+=cost;
- return{index:i,tool,verdict,reasons,cost_usd:cost,source,scope:c.scope||null,user,note:topts.note||null,quiet:!!topts.quiet,args:p.redact_secrets?redact(c.args||{}):(c.args||{}),provenance:c.provenance||source,session:c.session||c.run_id||"default"};});}
+ return{index:i,tool,verdict,reasons,cost_usd:cost,source,scope:c.scope||null,user,note:topts.note||null,quiet:!!topts.quiet,args:p.redact_secrets?redact(c.args||{}):(c.args||{}),provenance:c.provenance||source,agent:c.agent||"main",session:c.session||c.run_id||"default"};});}
 
 function riskOf(results,stats){const total=Math.max(results.length,1);const score=Math.round(100*(stats.block+stats.approve*0.4)/total);
  return{score,level:score>=60?"critical":score>=35?"high":score>=15?"medium":"low"};}
@@ -107,7 +107,7 @@ function runAudit(){let calls;try{calls=parseInput($("input").value);}catch(e){$
  const pct=v=>results.length?Math.round(100*v/results.length):0;
  $("chart").innerHTML=`<div class="bar"><div style="background:#2f9e44;width:${pct(stats.allow)}%">${stats.allow} allow</div><div style="background:#f2b705;color:#111;width:${pct(stats.approve)}%">${stats.approve} approve</div><div style="background:#e03131;width:${pct(stats.block)}%">${stats.block} block</div></div>`;
  $("stats").innerHTML=`<div class="stat">${stats.allow} allow</div><div class="stat">${stats.approve} approve</div><div class="stat">${stats.block} block</div>`;
- render();if(typeof renderV15==="function")renderV15();}
+ render();if(typeof renderV15==="function")renderV15();if(typeof renderV20==="function")renderV20();}
 $("run").onclick=runAudit;
 $("demo").onclick=()=>{loadSample("injection-refund");runAudit();document.getElementById("audit").scrollIntoView({behavior:"smooth"});};
 function download(name,obj){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:"application/json"}));a.download=name;a.click();}
@@ -128,8 +128,9 @@ const SNIPPETS={
  openai:"// OpenAI tools: audit proposed tool_calls before executing\nconst audit = evaluate(toolCalls.map(toGuardCall), policy);\nif (audit.some(r => r.verdict === 'block')) throw new Error('blocked by MCP Guard');",
  slack:"# Alert on block/approve (your webhook URL, never commit it)\nimport json, urllib.request\ndef alert(audit, webhook_url):\n    bad=[r for r in audit[\"results\"] if r[\"verdict\"]!=\"allow\"]\n    if not bad: return\n    text=\"MCP Guard: \"+\", \".join(r[\"verdict\"]+\" \"+r[\"tool\"] for r in bad)\n    req=urllib.request.Request(webhook_url,data=json.dumps({\"text\":text}).encode(),headers={\"Content-Type\":\"application/json\"})\n    urllib.request.urlopen(req,timeout=5)",
  gha:"name: mcp-guard\non: [push, pull_request]\njobs:\n  tool-calls:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with: {python-version: '3.12'}\n      - run: python3 mcpguard.py tool-calls.json --policy policy.json --report",
- precommit:"repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n    rev: v1.5.0\n    hooks:\n      - id: mcp-guard\n        args: [--policy, policy.json]",
+ precommit:"repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n    rev: v2.0.0\n    hooks:\n      - id: mcp-guard\n        args: [--policy, policy.json]",
  vscode:"{\n  \"version\": \"2.0.0\",\n  \"tasks\": [{\n    \"label\": \"mcp-guard: check tool calls\",\n    \"type\": \"shell\",\n    \"command\": \"python3 mcpguard.py tool-calls.json --policy policy.json --report\",\n    \"problemMatcher\": []\n  }]\n}",
+ "policy-ci":"name: policy tests\non: [push, pull_request]\njobs:\n  policy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with: {python-version: '3.12'}\n      - run: python3 mcpguard.py --test-policy examples/policy-tests.json --policy policy.json\n      - run: python3 mcpguard.py --ci-badge examples/policy-tests.json --policy policy.json >> \"$GITHUB_STEP_SUMMARY\"",
  ci:"# CI gate — exit 1 if any call is blocked\npython3 mcpguard.py tool-calls.json --report\npython3 mcpguard.py --sample injection-refund"};
 function showSnippet(k){$("snippet").textContent=SNIPPETS[k];} showSnippet("mcp");
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>showSnippet(b.dataset.tab));
@@ -581,7 +582,7 @@ $("inviteBtn").onclick=()=>{const name=$("inviteName").value.trim(),role=$("invi
  if(!name){$("inviteMsg").textContent="Add their name first - the file is addressed to them.";return;}
  const canMap={viewer:["audit"],operator:["audit","approve"],admin:["audit","approve","edit_policy","export"]};
  downloadText("mcp-guard-invite-"+name.toLowerCase().replace(/[^a-z0-9]+/g,"-")+".json",
-  JSON.stringify({kind:"mcp-guard-team-invite",version:"1.5.0",name,role,can:canMap[role],policy:policy(),
+  JSON.stringify({kind:"mcp-guard-team-invite",version:"2.0.0",name,role,can:canMap[role],policy:policy(),
    how:"Send this file to them yourself. They import it on the page or keep it next to policy.json. No account is created and nothing is sent by mcp-guard."},null,2),
   "application/json");
  $("inviteMsg").textContent="Invite file downloaded for "+name+" ("+role+"). Send it however you normally send files.";};
@@ -646,7 +647,7 @@ $("histSave").onclick=()=>{
  if(!lastAudit){$("histList").innerHTML='<p class="empty">Run an audit first, then save it here.</p>';return;}
  const h=auditHistory();
  h.unshift({label:$("histLabel").value.trim()||"audit",when:new Date().toISOString(),
-  total:lastAudit.results.length,stats:lastAudit.stats,risk:lastAudit.risk.score});
+  total:lastAudit.results.length,stats:lastAudit.stats,risk:lastAudit.risk.score,results:lastAudit.results});
  localStorage.setItem("mcpguard_history",JSON.stringify(h.slice(0,50)));renderHistory();};
 $("histClear").onclick=()=>{localStorage.removeItem("mcpguard_history");renderHistory();};
 renderHistory();
@@ -1006,3 +1007,362 @@ renderGrade();
 document.addEventListener("click",e=>{
  if(e.target.dataset&&e.target.dataset.template)setTimeout(policyPush,50);
  if(["applyRecommend","loadPolicy"].includes(e.target.id))setTimeout(policyPush,50);});
+
+/* v2.0: live monitor, CI badge, session graph, blast radius,
+   phone approvals, markdown report, audit search, views, palette */
+const esc20=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+/* --- session graph + blast radius, after each audit --- */
+function sessionGraph(){
+ if(!lastAudit)return null;
+ const agents={},sessions={},tools={},edges={};
+ const rank={allow:0,approve:1,block:2};
+ const bump=(bucket,name,r)=>{const n=bucket[name]=bucket[name]||{name,total:0,allow:0,approve:0,block:0};
+  n.total++;n[r.verdict]++;};
+ lastAudit.results.forEach(r=>{
+  const agent=r.agent||"main",session=r.session||"default";
+  bump(agents,agent,r);bump(sessions,session,r);bump(tools,r.tool,r);
+  [["agent-session",agent,session],["session-tool",session,r.tool]].forEach(([kind,a,b])=>{
+   const k=kind+"|"+a+"|"+b,e=edges[k]=edges[k]||{kind,from:a,to:b,calls:0,worst:"allow"};
+   e.calls++;if(rank[r.verdict]>rank[e.worst])e.worst=r.verdict;});});
+ const cols=[["agent",agents,16],["session",sessions,300],["tool",tools,584]],pos={},nodes=[];
+ cols.forEach(([kind,bucket,x])=>{
+  Object.values(bucket).sort((a,b)=>b.block-a.block||b.approve-a.approve||a.name.localeCompare(b.name))
+   .forEach((n,i)=>{const y=34+i*44;pos[kind+"|"+n.name]=[x,y];nodes.push({kind,...n,x,y});});});
+ const height=34+44*Math.max(1,...cols.map(c=>Object.keys(c[1]).length))+10;
+ const color={allow:"#1c6b2a",approve:"#c49000",block:"#b00020"};
+ let svg=`<svg viewBox="0 0 760 ${height}" width="100%" role="img" aria-label="Agents to sessions to tools">`;
+ Object.values(edges).forEach(e=>{
+  const[aKind,bKind]=e.kind.split("-"),[x1,y1]=pos[aKind+"|"+e.from],[x2,y2]=pos[bKind+"|"+e.to];
+  svg+=`<line x1="${x1+150}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color[e.worst]}" stroke-width="${1+Math.min(e.calls,5)}" opacity="0.65"/>`;});
+ nodes.forEach(n=>{
+  const worst=n.block?"block":n.approve?"approve":"allow";
+  const label=n.name.length<=20?n.name:n.name.slice(0,19)+"…";
+  svg+=`<rect x="${n.x}" y="${n.y-15}" width="150" height="30" fill="#fff" stroke="${color[worst]}"/>`+
+   `<text x="${n.x+8}" y="${n.y+4}" font-size="12">${esc20(label)} (${n.total})</text>`;});
+ svg+="</svg>";
+ return{agents,sessions,tools,edges:Object.values(edges),svg};}
+function renderGraph(){
+ if(!lastAudit){$("graphBox").innerHTML="";return;}
+ const g=sessionGraph(),many=Object.keys(g.agents).length>1;
+ $("graphBox").innerHTML=`<h3>Who did what: agents, sessions, tools</h3>`+
+  `<p class="hint">${many?"More than one agent touched this log - follow the red line to see whose session it was.":
+   "One agent, left to right. A red line is a path where something blocked."} Line width is call count.</p>`+
+  `<div class="graph-wrap">${g.svg}</div>`;}
+function blastRadius(tool){
+ if(!lastAudit)return null;
+ let calls;try{calls=parseInput($("input").value);}catch(e){return null;}
+ const p=policy(),loose=JSON.parse(JSON.stringify(p));
+ loose.block_untrusted_destructive=false;loose.allow_untrusted=true;
+ if(tool){loose.tools[tool]="allow";
+  loose.allowed_scopes=[...new Set([...loose.allowed_scopes,
+   ...calls.filter(c=>c.tool===tool&&c.scope).map(c=>c.scope)])];
+  loose.max_cost_per_call_usd=Math.max(loose.max_cost_per_call_usd,...calls.map(c=>+c.cost_usd||0));
+  loose.max_cost_per_run_usd=Math.max(loose.max_cost_per_run_usd,
+   calls.reduce((n,c)=>n+(+c.cost_usd||0),0));}
+ else{loose.tools={};loose.default_action="allow";
+  loose.max_cost_per_call_usd=1e9;loose.max_cost_per_run_usd=1e9;loose.max_calls_per_run=1e9;
+  loose.allowed_scopes=[...new Set(calls.map(c=>c.scope).filter(Boolean))];}
+ /* JS evaluate has no allow_untrusted switch, so untrusted allow->approve
+    is undone by hand here; destructive-from-untrusted is already off. */
+ const looseRows=evaluate(calls,loose).map(r=>
+  r.verdict==="approve"&&r.source==="untrusted"&&r.reasons.some(x=>x.includes("escalated"))
+   ?{...r,verdict:"allow"}:r);
+ const newly=looseRows.filter((r,i)=>lastAudit.results[i]&&
+  lastAudit.results[i].verdict!=="allow"&&r.verdict==="allow"&&(!tool||r.tool===tool));
+ return{scope:tool?"tool:"+tool:"guard-off",newly,
+  extra:newly.reduce((n,r)=>n+r.cost_usd,0),
+  destructive:newly.filter(r=>DESTRUCTIVE.some(d=>r.tool.toLowerCase().includes(d))).length,
+  untrusted:newly.filter(r=>r.source==="untrusted").length,
+  sessions:[...new Set(newly.map(r=>r.session||"default"))],
+  agents:[...new Set(newly.map(r=>r.agent||"main"))]};}
+function renderBlast(){
+ if(!lastAudit){$("blastBox").innerHTML="";return;}
+ const all=blastRadius(null);
+ const worstTool=[...new Set(all.newly.map(r=>r.tool))]
+  .sort((a,b)=>all.newly.filter(r=>r.tool===b).length-all.newly.filter(r=>r.tool===a).length)[0];
+ const one=worstTool?blastRadius(worstTool):null;
+ $("blastBox").innerHTML=`<h3>Blast radius: what the rules are holding back</h3>`+
+  (all.newly.length
+   ?`<p>Guard off, this same log lets <b>${all.newly.length} more call(s)</b> through`+
+    (all.extra?`, <b>${all.extra.toFixed(2)}</b> of spend included`:"")+
+    `. ${all.destructive} destructive, ${all.untrusted} from untrusted content, `+
+    `sessions: ${esc20(all.sessions.join(", "))}.</p>`+
+    (one?`<p class="hint">Just <code>${esc20(worstTool)}</code> switched to allow: ${one.newly.length} call(s) get through. `+
+     `That is the size of that one rule - decide if it earns its keep.</p>`:"")
+   :`<p>Nothing in this log is being held back. Either the agent behaved, or the rules are too loose to tell. Try the refund sample.</p>`)+
+  `<p class="hint">Same log, looser rules, nothing actually runs. CLI: <code>--blast-radius</code> or <code>--blast-radius create_refund</code>.</p>`;}
+/* --- markdown / Obsidian report --- */
+function markdownReport(obsidian){
+ if(!lastAudit)return null;
+ const st=lastAudit.stats,risk=lastAudit.risk,lines=[];
+ if(obsidian)lines.push("---","title: mcp-guard audit","tags: [mcp-guard, agent-safety]",
+  "risk: "+risk.score,"blocked: "+st.block,"waiting: "+st.approve,"---","");
+ lines.push("# mcp-guard audit","");
+ if(obsidian&&st.block)lines.push("> [!warning] "+st.block+" call(s) blocked",
+  "> Read those first, before loosening any rule.","");
+ lines.push(`Risk **${risk.score}/100** (${risk.level}). ${st.block} blocked, ${st.approve} need approval, ${st.allow} allowed, of ${lastAudit.results.length} calls.`,"",
+  "## Calls","","| # | tool | verdict | source | session | why |","|---|---|---|---|---|---|");
+ lastAudit.results.forEach(r=>lines.push(
+  `| ${r.index} | ${obsidian?"[["+r.tool+"]]":"`"+r.tool+"`"} | ${r.verdict} | ${r.source} | ${r.session||"default"} | ${r.reasons.join("; ").replace(/\|/g,"/")} |`));
+ lines.push("","## Fix next","");
+ remediationItems().forEach(i=>lines.push(`- [ ] (${i.pri}) ${i.title} - ${i.detail}`));
+ lines.push("","Secrets in tool args were redacted before this was written. Rules, not a model - this says what the policy did.");
+ return lines.join("\n")+"\n";}
+$("exportMd").onclick=()=>{const t=markdownReport(false);
+ if(t)downloadText("mcp-guard-audit.md",t,"text/markdown");else alert("Run an audit first");};
+$("exportObsidian").onclick=()=>{const t=markdownReport(true);
+ if(t)downloadText("mcp-guard-audit-obsidian.md",t,"text/markdown");else alert("Run an audit first");};
+/* --- approval queue, phone-sized --- */
+$("mobileQueueBtn").onclick=()=>{
+ const on=document.body.classList.toggle("mobile-queue");
+ $("mobileQueueBtn").textContent=on?"Back to normal queue":"Phone view: big cards";
+ if(on)document.getElementById("approvals").scrollIntoView({behavior:"smooth"});};
+function approvalPhonePage(){
+ if(!lastAudit)return null;
+ const pending=lastAudit.results.filter(r=>r.verdict==="approve"&&!decisions[r.index]);
+ const cards=pending.length?pending.map(r=>
+  `<div class="card"><p class="tool">${esc20(r.tool)}</p><p>${esc20(r.reasons.join("; "))}</p>`+
+  `<p class="meta">from ${esc20(r.provenance||r.source)} · session ${esc20(r.session||"default")}</p>`+
+  `<pre>${esc20(JSON.stringify(r.args||{},null,2))}</pre>`+
+  `<p class="meta">Decide in the approval queue or via your approval webhook. This page only shows the call.</p></div>`).join("")
+  :'<div class="card"><p>Nothing waiting. Good.</p></div>';
+ return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"+
+  "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"+
+  "<title>Approvals waiting - mcp-guard</title><style>"+
+  "body{font:17px/1.5 -apple-system,sans-serif;margin:0;background:#faf9f6;color:#222}"+
+  "main{max-width:480px;margin:0 auto;padding:16px}"+
+  ".card{background:#fff;border:1px solid #ddd;border-left:5px solid #c49000;padding:16px;margin:12px 0}"+
+  ".tool{font-size:22px;font-weight:650;margin:0}.meta{color:#666;font-size:14px}"+
+  "pre{background:#f1efe9;padding:10px;overflow:auto}</style></head><body><main><h1>"+
+  pending.length+" waiting on a human</h1>"+cards+"</main></body></html>";}
+$("mobilePageBtn").onclick=()=>{const page=approvalPhonePage();
+ if(page)downloadText("mcp-guard-approvals.html",page,"text/html");
+ else $("queueMsg").textContent="Run an audit first - the phone page lists what is waiting.";};
+/* --- live monitor: poll an audit log, or a pretend feed --- */
+let monitorTimer=null,monitorSeen=0,monitorFeed=[],monitorDemoAt=0;
+const MONITOR_DEMO=[
+ {tool:"search",verdict:"allow",source:"user",agent:"research",session:"s1",reasons:["allowed by policy"]},
+ {tool:"read_file",verdict:"allow",source:"agent",agent:"research",session:"s1",reasons:["allowed by policy"]},
+ {tool:"send_email",verdict:"approve",source:"agent",agent:"support",session:"s2",reasons:["tool 'send_email' requires human approval"]},
+ {tool:"create_refund",verdict:"block",source:"untrusted",agent:"support",session:"s2",reasons:["destructive tool from untrusted content (possible prompt injection)"]},
+ {tool:"search",verdict:"allow",source:"user",agent:"research",session:"s1",reasons:["allowed by policy"]},
+ {tool:"export_customers",verdict:"block",source:"untrusted",agent:"support",session:"s2",reasons:["tool 'export_customers' is blocked by policy"]}];
+function monitorRender(note){
+ const stats={allow:0,approve:0,block:0};
+ monitorFeed.forEach(e=>{if(e.verdict in stats)stats[e.verdict]++;});
+ const pending=monitorFeed.filter(e=>e.verdict==="approve"&&!e.decision).length;
+ $("monitorStats").innerHTML=`<div class="stat">${stats.allow} allow</div>`+
+  `<div class="stat">${stats.approve} approve (${pending} waiting)</div>`+
+  `<div class="stat">${stats.block} block</div><div class="stat">${monitorFeed.length} seen</div>`;
+ $("monitorFeed").innerHTML=monitorFeed.length
+  ?[...monitorFeed].reverse().slice(0,30).map(e=>
+   `<div class="card ${esc20(e.verdict)}"><b>${esc20(e.verdict.toUpperCase())}</b> <code>${esc20(e.tool)}</code> · `+
+   `${esc20(e.agent||"main")} / ${esc20(e.session||"default")} · ${esc20(e.source||"agent")}<br>`+
+   `${esc20((e.reasons||[]).join("; "))}</div>`).join("")
+  :'<p class="empty">Nothing yet. The next call the agent makes lands here.</p>';
+ if(note)$("monitorMsg").textContent=note;}
+function monitorStop(note){
+ if(monitorTimer){clearInterval(monitorTimer);monitorTimer=null;}
+ $("monitorStart").disabled=false;$("monitorStop").disabled=true;
+ if(note)$("monitorMsg").textContent=note;}
+async function monitorPoll(){
+ const url=$("monitorUrl").value.trim();
+ try{
+  const res=await fetch(url,{cache:"no-store"});
+  if(!res.ok){monitorStop("That address answered "+res.status+". Check it points at the audit log file, then start again.");return;}
+  const text=await res.text();
+  const lines=text.split("\n").filter(l=>l.trim());
+  let entries=[];
+  lines.forEach(l=>{try{entries.push(JSON.parse(l));}catch(e){}});
+  if(monitorSeen>entries.length){monitorFeed=[];monitorSeen=0;
+   $("monitorMsg").textContent="The log shrank - it was probably rotated. Starting the count again.";}
+  const fresh=entries.slice(monitorSeen);monitorSeen=entries.length;
+  fresh.forEach(e=>monitorFeed.push({tool:e.tool||"unknown",
+   verdict:e.final_verdict||e.verdict||"approve",source:e.source||"agent",
+   agent:e.agent||"main",session:e.session||e.run_id||"default",
+   reasons:e.reasons||[],decision:e.decision}));
+  monitorRender(fresh.length?fresh.length+" new call(s). Watching "+url+" - stop any time."
+   :"Watching "+url+". Nothing new since the last poll, which is good news.");
+ }catch(e){monitorStop("Could not fetch that log from the browser (often CORS - the other site has to allow it). "+
+  "The CLI polls the same file with no such problem: --monitor audit.jsonl");}}
+$("monitorStart").onclick=()=>{
+ const url=$("monitorUrl").value.trim();
+ if(!url){$("monitorMsg").textContent="Paste the audit log address first - or watch the pretend feed to see the shape of it.";return;}
+ monitorStop();monitorSeen=0;monitorFeed=[];
+ $("monitorStart").disabled=true;$("monitorStop").disabled=false;
+ monitorPoll();
+ monitorTimer=setInterval(monitorPoll,+$("monitorEvery").value||5000);};
+$("monitorStop").onclick=()=>monitorStop("Stopped. The feed above is what was seen; nothing was sent anywhere.");
+$("monitorDemo").onclick=()=>{
+ monitorStop();monitorFeed=[];monitorDemoAt=0;
+ $("monitorStart").disabled=true;$("monitorStop").disabled=false;
+ const tick=()=>{
+  if(monitorDemoAt>=MONITOR_DEMO.length){
+   monitorStop("Pretend feed finished: two blocked, one waiting. A real log keeps going - point the monitor at audit.jsonl when you have one.");return;}
+  monitorFeed.push(MONITOR_DEMO[monitorDemoAt++]);
+  monitorRender("Pretend feed - same shapes a proxy audit log writes. Watch the blocked refund land.");};
+ tick();monitorTimer=setInterval(tick,1400);};
+/* --- saved views --- */
+const BUILTIN_VIEWS=[
+ {name:"Blocked only",filters:{verdict:"block"}},
+ {name:"Waiting on a human",filters:{verdict:"approve"}},
+ {name:"Came from untrusted content",filters:{source:"untrusted"}},
+ {name:"Most expensive first",filters:{sort:"cost"}},
+ {name:"Grouped by session",filters:{group:"session"}}];
+function savedViews(){try{return JSON.parse(localStorage.getItem("mcpguard_views")||"{}");}catch(e){return{};}}
+function applyView(view){
+ const f=view.filters||{};
+ $("filter").value=f.verdict||"";$("filterSource").value=f.source||"";
+ $("filterUser").value=f.user||"";$("search").value=f.query||"";
+ $("sortBy").value=f.sort||"index";$("groupBy").value=f.group||"none";
+ if("show_quiet" in f)$("showQuiet").checked=!!f.show_quiet;
+ render();
+ document.getElementById("audit").scrollIntoView({behavior:"smooth"});
+ $("viewMsg").textContent="View applied: "+view.name+". Filters are set above; clear them there when done.";}
+function refreshViews(){
+ $("viewBtns").innerHTML=BUILTIN_VIEWS.map((v,i)=>
+  `<button data-view="${i}">${esc20(v.name)}</button>`).join("");
+ document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>applyView(BUILTIN_VIEWS[+b.dataset.view]));
+ const names=Object.keys(savedViews());
+ $("viewSaved").innerHTML=names.length?names.map(n=>`<option>${esc20(n)}</option>`).join("")
+  :'<option value="">No saved views yet</option>';}
+$("viewSave").onclick=()=>{
+ const name=$("viewName").value.trim();
+ if(!name){$("viewMsg").textContent="Name the view first - the name is what future you scans for.";return;}
+ const all=savedViews();
+ all[name]={name,filters:{verdict:$("filter").value||undefined,
+  source:$("filterSource").value||undefined,user:$("filterUser").value.trim()||undefined,
+  query:$("search").value.trim()||undefined,
+  sort:$("sortBy").value!=="index"?$("sortBy").value:undefined,
+  group:$("groupBy").value!=="none"?$("groupBy").value:undefined,
+  show_quiet:$("showQuiet").checked}};
+ localStorage.setItem("mcpguard_views",JSON.stringify(all));refreshViews();
+ $("viewSaved").value=name;$("viewMsg").textContent="Saved view '"+name+"'. It stays in this browser.";};
+$("viewLoad").onclick=()=>{const v=savedViews()[$("viewSaved").value];
+ if(v)applyView(v);else $("viewMsg").textContent="Save a view first, then it applies from here.";};
+$("viewDelete").onclick=()=>{const all=savedViews(),name=$("viewSaved").value;
+ if(!all[name])return;delete all[name];
+ localStorage.setItem("mcpguard_views",JSON.stringify(all));refreshViews();
+ $("viewMsg").textContent="Deleted "+name+".";};
+refreshViews();
+/* --- search across saved audits --- */
+function searchSavedAudits(query){
+ const words=String(query||"").toLowerCase().split(/\s+/).filter(Boolean),hits=[];
+ auditHistory().forEach(a=>{
+  (a.results||[]).forEach(r=>{
+   const hay=[r.tool,r.verdict,r.source,r.provenance,r.user,r.session,r.agent||"main",
+    (r.reasons||[]).join("; "),JSON.stringify(r.args||{})].join(" ").toLowerCase();
+   if(words.every(w=>hay.includes(w)))
+    hits.push({audit:a.label,when:a.when,index:r.index,tool:r.tool,verdict:r.verdict,
+     source:r.source,session:r.session,why:(r.reasons||[]).join("; ")});});});
+ return hits;}
+$("histSearchBtn").onclick=()=>{
+ const q=$("histSearch").value.trim(),saved=auditHistory();
+ const withRows=saved.filter(a=>(a.results||[]).length).length;
+ if(!saved.length){$("histHits").innerHTML='<p class="empty">No saved audits to search yet. Run one and save it - then this finds calls across runs.</p>';return;}
+ if(!withRows){$("histHits").innerHTML='<p class="empty">Older saved audits only kept totals, not rows. Save a fresh audit and it becomes searchable.</p>';return;}
+ const hits=searchSavedAudits(q);
+ $("histHits").innerHTML=hits.length
+  ?`<p class="hint">${hits.length} hit(s) across ${withRows} saved audit(s).</p>`+
+   hits.slice(0,50).map(h=>`<div class="card ${esc20(h.verdict)}"><b>${esc20(h.verdict.toUpperCase())}</b> `+
+    `<code>${esc20(h.tool)}</code> · ${esc20(h.audit)} · ${esc20(String(h.when||"").slice(0,16).replace("T"," "))} · `+
+    `${esc20(h.source)} / ${esc20(h.session||"default")}<br>${esc20(h.why)}</div>`).join("")
+  :'<p class="empty">Nothing matches. Try one word - a tool name, or untrusted.</p>';};
+$("histSearch").addEventListener("keydown",e=>{if(e.key==="Enter")$("histSearchBtn").click();});
+/* --- policy tests in CI, badge --- */
+const CI_CASES=[
+ {name:"refund from email is blocked",call:{tool:"create_refund",args:{amount:499},cost_usd:499,source:"untrusted",scope:"payments:write"},expect:"block"},
+ {name:"plain search is fine",call:{tool:"search",args:{q:"opening hours"},source:"user",scope:"read"},expect:"allow"},
+ {name:"sending mail needs a person",call:{tool:"send_email",args:{to:"customer@example.com"},source:"agent",scope:"write:draft"},expect:"approve"}];
+const CI_WORKFLOW=["name: policy tests","on: [push, pull_request]","jobs:","  policy:",
+ "    runs-on: ubuntu-latest","    steps:","      - uses: actions/checkout@v4",
+ "      - uses: actions/setup-python@v5","        with: {python-version: '3.12'}",
+ "      # a red build means a rule change broke an expectation",
+ "      - run: python3 mcpguard.py --test-policy examples/policy-tests.json --policy policy.json",
+ "      - run: python3 mcpguard.py --attacks --policy policy.json",
+ '      - run: python3 mcpguard.py --ci-badge examples/policy-tests.json --policy policy.json >> "$GITHUB_STEP_SUMMARY"',""
+].join("\n");
+function ciBadge(){
+ const rows=CI_CASES.map(c=>({name:c.name,expect:c.expect,
+  got:evaluate([c.call],policy())[0].verdict}));
+ const passed=rows.filter(r=>r.got===r.expect).length;
+ const msg="policy tests "+passed+"/"+rows.length;
+ const color=passed===rows.length?"2f9e44":"b00020";
+ return{rows,passed,total:rows.length,msg,
+  markdown:"[![mcp-guard: "+msg+"](https://img.shields.io/badge/mcp--guard-"+
+   encodeURIComponent(msg.replace(/-/g,"--"))+"-"+color+")](https://github.com/amanvicky/mcp-guard)"};}
+$("ciBadgeBtn").onclick=()=>{
+ const b=ciBadge();
+ $("ciOut").innerHTML="<b>"+esc20(b.msg)+"</b> - "+
+  b.rows.map(r=>esc20(r.name)+": "+(r.got===r.expect?"pass":"FAIL, got "+r.got)).join(" · ")+
+  "<br>Badge: <code>"+esc20(b.markdown)+"</code>";};
+$("ciCopyBadge").onclick=()=>{
+ const b=ciBadge();
+ if(navigator.clipboard)navigator.clipboard.writeText(b.markdown);
+ $("ciOut").textContent="Badge markdown copied ("+b.msg+"). It is a snapshot of this run; CI re-runs the tests on every push.";};
+$("ciCopyWorkflow").onclick=()=>{
+ if(navigator.clipboard)navigator.clipboard.writeText(CI_WORKFLOW);
+ $("ciOut").textContent="Workflow copied. Save it as .github/workflows/policy-tests.yml in your repo, next to policy.json.";};
+/* --- command palette, Ctrl/⌘+K --- */
+const COMMANDS=[
+ {id:"demo",title:"Run the refund sample",hint:"see a bad call get blocked",target:"#audit",keys:"demo sample refund block try",
+  run:()=>$("demo").click()},
+ {id:"audit",title:"Check my own log",hint:"paste or import tool calls",target:"#audit",keys:"audit log paste import run check"},
+ {id:"playground",title:"Try to get one past it",hint:"edit an attack, verdict updates live",target:"#playground",keys:"playground attack edit try bypass"},
+ {id:"monitor",title:"Watch the live monitor",hint:"poll an audit log as calls land",target:"#monitor",keys:"monitor live watch poll tail realtime"},
+ {id:"approvals",title:"Clear the approval queue",hint:"calls waiting on a human",target:"#approvals",keys:"approve queue human pending decide phone"},
+ {id:"graph",title:"See the session graph",hint:"agents to sessions to tools",target:"#graphBox",keys:"graph sessions agents map picture"},
+ {id:"blast",title:"Blast radius: guard off",hint:"what gets through without the rules",target:"#blastBox",keys:"blast radius off risk what if remove"},
+ {id:"history",title:"Search saved audits",hint:"find a call across old runs",target:"#history",keys:"search history saved audits find old"},
+ {id:"views",title:"Saved views",hint:"blocked only, waiting, untrusted",target:"#views",keys:"views filters saved blocked waiting"},
+ {id:"ci",title:"Policy tests in CI",hint:"badge and workflow for the repo",target:"#ci",keys:"ci badge github actions policy tests code"},
+ {id:"export-md",title:"Export markdown report",hint:"Obsidian-ready, redacted",target:"#audit",keys:"export markdown obsidian report notes download",
+  run:()=>$("exportObsidian").click()},
+ {id:"install",title:"Install it",hint:"one command, then --init",target:"#install",keys:"install download setup pip docker"},
+ {id:"premium",title:"Premium, one-time",hint:"limits gone, reporting and team bits",target:"#upgrade",keys:"premium licence key unlock pay once"},
+ {id:"settings",title:"Settings",hint:"theme, redaction, export format",target:"#settings",keys:"settings theme options redaction"},
+ {id:"feedback",title:"Report a call that got past",hint:"opens your mail app",target:"#feedback",keys:"feedback bug hole report mail"}];
+let paletteAt=0,paletteShown=COMMANDS;
+function paletteFilter(q){
+ q=String(q||"").trim().toLowerCase();
+ if(!q)return COMMANDS;
+ const words=q.split(/\s+/);
+ return COMMANDS.map(c=>{
+   const hay=(c.title+" "+c.hint+" "+c.keys).toLowerCase();
+   if(!words.every(w=>hay.includes(w)))return null;
+   return{score:words.reduce((n,w)=>n+(c.title.toLowerCase().includes(w)?3:1),0),c};})
+  .filter(Boolean).sort((a,b)=>b.score-a.score).map(x=>x.c);}
+function paletteRender(){
+ $("paletteList").innerHTML=paletteShown.length
+  ?paletteShown.map((c,i)=>`<li data-cmd="${esc20(c.id)}" class="${i===paletteAt?"on":""}" `+
+    `role="option" aria-selected="${i===paletteAt}"><b>${esc20(c.title)}</b> `+
+    `<span class="hint">${esc20(c.hint)}</span></li>`).join("")
+  :'<li class="hint">Nothing matches. Try monitor, blast, or export.</li>';
+ document.querySelectorAll("[data-cmd]").forEach((li,i)=>{
+  li.onclick=()=>paletteRun(paletteShown[i]);
+  li.onmouseenter=()=>{paletteAt=i;paletteRender();};});}
+function paletteOpen(){
+ $("palette").hidden=false;$("paletteInput").value="";
+ paletteShown=COMMANDS;paletteAt=0;paletteRender();
+ setTimeout(()=>$("paletteInput").focus(),0);}
+function paletteClose(){$("palette").hidden=true;}
+function paletteRun(c){
+ if(!c)return;paletteClose();
+ if(c.run){c.run();return;}
+ const el=document.querySelector(c.target);
+ if(el)el.scrollIntoView({behavior:"smooth"});
+ if(c.id==="history")setTimeout(()=>$("histSearch").focus(),350);}
+$("paletteInput").addEventListener("input",()=>{
+ paletteShown=paletteFilter($("paletteInput").value);paletteAt=0;paletteRender();});
+$("paletteInput").addEventListener("keydown",e=>{
+ if(e.key==="ArrowDown"){e.preventDefault();
+  paletteAt=Math.min(paletteAt+1,paletteShown.length-1);paletteRender();}
+ else if(e.key==="ArrowUp"){e.preventDefault();
+  paletteAt=Math.max(paletteAt-1,0);paletteRender();}
+ else if(e.key==="Enter"){e.preventDefault();paletteRun(paletteShown[paletteAt]);}
+ else if(e.key==="Escape"){e.preventDefault();paletteClose();}});
+$("palette").addEventListener("click",e=>{if(e.target.id==="palette")paletteClose();});
+document.addEventListener("keydown",e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){
+  e.preventDefault();$("palette").hidden?paletteOpen():paletteClose();}});
+function renderV20(){renderGraph();renderBlast();}

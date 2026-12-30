@@ -105,3 +105,23 @@ body.dark td.cov-allow{background:#1e3324}
 body.dark .fix-item{background:#222}
 #gradeBox h3,#coverageBox h3,#remediationBox h3{margin:18px 0 6px}
 @media print{#replayBox{display:none!important}}
+
+/* v2.0: monitor, graph, palette, phone queue */
+#monitorFeed .card{margin:6px 0}
+.graph-wrap{overflow-x:auto;background:#fff;border:1px solid #ddd;padding:8px}
+body.dark .graph-wrap{background:#222;border-color:#444}
+#graphBox h3,#blastBox h3{margin:18px 0 6px}
+body.mobile-queue #queue .queue-card{padding:20px 16px;font-size:18px;border-left-width:6px}
+body.mobile-queue #queue .queue-card button{min-height:56px;font-size:18px;padding:12px 22px;margin:8px 8px 0 0}
+#palette{position:fixed;inset:0;background:rgba(20,20,20,.45);z-index:50;
+ display:flex;align-items:flex-start;justify-content:center;padding:8vh 14px 14px}
+#palette[hidden]{display:none}
+.palette-box{background:#fff;color:#222;width:100%;max-width:560px;border:1px solid #bbb;
+ padding:16px;box-shadow:0 12px 40px rgba(0,0,0,.25)}
+body.dark .palette-box{background:#222;color:#e6e2d8}
+#paletteList{list-style:none;margin:10px 0;padding:0;max-height:46vh;overflow:auto}
+#paletteList li{padding:11px 10px;cursor:pointer;border-left:4px solid transparent}
+#paletteList li.on{background:#eef5ee;border-left-color:#1c6b2a}
+body.dark #paletteList li.on{background:#263326}
+@media(max-width:640px){#palette{padding-top:4vh}.palette-box{padding:12px}}
+@media print{#monitor,#views,#palette,#ci{display:none!important}}

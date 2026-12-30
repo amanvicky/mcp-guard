@@ -103,3 +103,12 @@ checklist, Jira/Linear issue text, saved playground scenarios,
 import from URL, paste detection, and undo/redo for policy edits.
 See docs/v1.5.md. Try: --attack-replay, --policy-grade, --coverage,
 --remediation, --issue linear, --scenarios.
+
+v2.0 is about watching it work: a live monitor that polls the
+proxy audit log, policy tests in CI with a badge, a session graph
+(agents to sessions to tools), a blast-radius check for what the
+rules are holding back, approvals readable on a phone, a markdown
+report for your notes, search across saved audits, saved views,
+and a command palette (Ctrl/⌘+K). See docs/v2.0.md. Try:
+--monitor audit.jsonl, --ci-badge examples/policy-tests.json,
+--session-graph, --blast-radius, --palette monitor.

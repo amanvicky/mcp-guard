@@ -135,7 +135,7 @@ class PolicyHistoryTests(unittest.TestCase):
 
 class PagesAndCli(unittest.TestCase):
     def test_version_and_static_bits(self):
-        self.assertEqual(g.__version__, "1.5.0")
+        self.assertEqual(g.__version__, "2.0.0")
         root = os.path.join(os.path.dirname(__file__), "..")
         idx = open(os.path.join(root, "index.html")).read()
         for marker in ("replayBtn", "gradeBox", "coverageBox", "remediationBox",

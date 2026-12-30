@@ -1,6 +1,16 @@
 # Changelog
 
 
+## v2.0.0
+- Live monitor: page polls an audit log, new calls land as they happen (--monitor)
+- Policy tests in CI with badge (--ci-badge, --ci-workflow)
+- Multi-agent session graph agents -> sessions -> tools, plain SVG (--session-graph)
+- Blast-radius simulator: guard off, or off for one tool (--blast-radius)
+- Approval queue phone view + downloadable narrow page (--approval-mobile)
+- Markdown / Obsidian report export (--markdown-report, --obsidian)
+- Search across saved audits (--search-audits), saved views (--saved-views)
+- Command palette Ctrl/⌘+K on the page (--palette)
+
 ## v1.5.0
 - Attack replay: step through a run in order, blocked calls pause longest (--attack-replay)
 - Policy grade A-F with marks lost and fixes (--policy-grade)

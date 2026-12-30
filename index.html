@@ -6,12 +6,12 @@
 <h1>Your agent read an email. Now it wants to send a refund.</h1>
 <p class="sub">That is the moment this tool is for. Each tool call your agent proposes gets allow / approve / block from rules you set, before it runs, with the reason written next to it. One blocked refund or customer export pays for the bother of setting it up.</p>
 <div class="row"><button id="demo" class="primary big">See a bad refund get blocked</button><a class="btn" href="#audit">Check my own log instead</a><button id="tourBtn">New here? Take the 1-minute tour</button></div><div id="tourBox" hidden></div>
-<p class="trust">Takes about 30 seconds. Free up to 100 calls per audit, no account, nothing uploaded - this page runs on your machine. Premium is one-time if you later want the limits gone.</p>
+<p class="trust">Takes about 30 seconds. Free up to 100 calls per audit, no account, nothing uploaded - this page runs on your machine. Premium is one-time if you later want the limits gone. Press <kbd>Ctrl/⌘+K</kbd> anywhere to jump straight to a part of this page.</p>
 <p class="relief">After the sample: paste a real log, keep the default rules or tighten them, and look at the approval queue. Those are the calls a person should see.</p>
 <ul class="plain"><li>Destructive calls from untrusted content get blocked (refund, export, delete, transfer).</li><li>Spend caps per call and per run, plus a call-rate cap for loops.</li><li>Every verdict keeps its provenance; secrets in args are redacted in the log.</li></ul></header>
 <main id="main">
 <section class="proof"><h2>What you can check yourself</h2>
-<p>No user counts or logos here - this is a small tool, not a platform. What exists: the code is in the repo to read, 125+ tests in <code>tests/</code> (including fuzz tests with junk input), and a hand-written attack set in <code>bench.py</code>. That bench is a sanity check by the same person who wrote the rules, so treat the numbers that way.</p>
+<p>No user counts or logos here - this is a small tool, not a platform. What exists: the code is in the repo to read, 150 tests in <code>tests/</code> (including fuzz tests with junk input), and a hand-written attack set in <code>bench.py</code>. That bench is a sanity check by the same person who wrote the rules, so treat the numbers that way.</p>
 <ol class="steps"><li><b>See it block something</b> - the refund sample above.</li><li><b>Check your own log</b> - paste or import it below.</li><li><b>Set the rules</b> - defaults are sensible; prod can be stricter.</li><li><b>Wire it in</b> - proxy in front of your server, or the CLI in CI.</li></ol></section>
 
 
@@ -41,7 +41,7 @@
 <textarea id="input" rows="11" spellcheck="false" aria-label="Tool calls JSON"></textarea>
 <label>Import log file — JSON, JSONL, CSV, OpenAI / LangChain traces <input type="file" id="file" accept=".json,.jsonl,.csv,.txt"></label>
 <div class="row"><input id="importUrl" placeholder="...or paste a link to a log file (raw JSON / JSONL / CSV)" style="flex:3"><button id="importUrlBtn">Import from URL</button><button id="pasteBtn">Paste from clipboard</button></div>
-<p id="pasteMsg" class="hint" role="status" aria-live="polite">Pasting a log here is fine - the page says what it spotted before you run it. Nothing is uploaded either way.</p><p class="hint">Formats auto-detected. Add <code>"session"</code> per call to group runs. Shortcuts: <kbd>Ctrl/⌘+Enter</kbd> run · <kbd>/</kbd> search · <kbd>d</kbd> demo · <kbd>?</kbd> help</p><p id="shortcutHelp" class="hint" hidden>Ctrl/⌘+Enter run audit · / focus search · d live demo · a approval queue · ? toggle this help</p></section>
+<p id="pasteMsg" class="hint" role="status" aria-live="polite">Pasting a log here is fine - the page says what it spotted before you run it. Nothing is uploaded either way.</p><p class="hint">Formats auto-detected. Add <code>"session"</code> per call to group runs. Shortcuts: <kbd>Ctrl/⌘+K</kbd> command palette · <kbd>Ctrl/⌘+Enter</kbd> run · <kbd>/</kbd> search · <kbd>d</kbd> demo · <kbd>?</kbd> help</p><p id="shortcutHelp" class="hint" hidden>Ctrl/⌘+Enter run audit · / focus search · d live demo · a approval queue · ? toggle this help</p></section>
 
 <section id="recommend"><h2>Not sure where to start?</h2>
 <p class="hint">Let the page read the log above and suggest a starting policy. It shows its working, and nothing changes until you press apply. That order matters - read first, trust second.</p>
@@ -87,7 +87,7 @@
 <div class="bar" role="img" aria-label="Replay progress"><div id="replayBar" style="background:#2050a0;width:0%"></div></div>
 <div id="replayStage"><p class="empty">Run an audit, then replay it. The blocked call is the one to watch.</p></div></div>
 <div id="anomalies"></div><div id="sessions"></div><div id="riskBy"></div><div id="results"><p class="empty">No audit yet. Run the refund sample from the gallery, or paste your own log and press Run audit.</p></div>
-<div id="gradeBox"></div><div id="coverageBox"></div><div id="remediationBox"></div>
+<div id="gradeBox"></div><div id="coverageBox"></div><div id="remediationBox"></div><div id="graphBox"></div><div id="blastBox"></div>
 <div class="row"><button id="issueJira">Copy Jira issue text</button><button id="issueLinear">Copy Linear issue text</button></div>
 <details><summary>Preview the issue text first</summary><textarea id="issuePreview" rows="10" readonly aria-label="Issue text preview"></textarea></details>
 <p id="issueMsg" class="hint" role="status" aria-live="polite">For the teammate who was not watching: what got blocked, why, and what to do next. Secrets stay redacted.</p>
@@ -98,6 +98,8 @@
 <p id="shareMsg" class="hint" role="status" aria-live="polite">The share link carries the log inside it (secrets redacted, no server). Only send it to people who may see the log.</p>
 <div id="diffOut"></div>
 <div id="autofix"></div>
+<div class="row"><button id="exportMd">Export markdown report</button><button id="exportObsidian">Export for Obsidian</button></div>
+<p class="hint">Markdown keeps well in a repo or a notes vault. The Obsidian version adds frontmatter and tags; args stay redacted either way.</p>
 <div class="row"><button id="exportNotion">Export CSV for Notion</button><button id="exportSheets">Export CSV for Google Sheets</button></div>
 <p class="hint">CSV opens in either. Notion gets a Name column first, Sheets gets flat columns for sorting.</p>
 <details><summary>What if I changed the rules?</summary><p class="hint">Try a change here first. Nothing is saved until you edit the policy above.</p>
@@ -107,12 +109,30 @@
 <button id="wiRun">Run what-if</button><div id="wiOut"><p class="hint">No what-if run yet. Pick one change - halving the cap is a good first try.</p></div></details>
 <p class="cta-line">Happy with what it caught? <a href="#install">Install it</a> so it runs before the call, not after. Hitting the free limit or want the full report? <a href="#upgrade">Premium is one-time</a>.</p></section>
 
-<section id="approvals"><h2>4. Approval queue</h2><p class="hint">Calls needing a human. Approve or reject — decisions end up in the audit export.</p><div class="row"><button id="bulkApprove">Approve all (premium)</button><button id="bulkReject">Reject all (premium)</button></div>
+<section id="approvals"><h2>4. Approval queue</h2><p class="hint">Calls needing a human. Approve or reject — decisions end up in the audit export.</p><div class="row"><button id="bulkApprove">Approve all (premium)</button><button id="bulkReject">Reject all (premium)</button><button id="mobileQueueBtn">Phone view: big cards</button><button id="mobilePageBtn">Download phone page</button></div>
+<p class="hint">On a phone, approvals should be readable at arm's length. Big cards here, or a small page you can send yourself - deciding still happens in this queue, so a forwarded file cannot approve anything.</p>
 <div id="queue"><p class="empty">Nothing waiting yet. Run an audit above - calls that need a human land here.</p></div><p id="queueMsg" class="hint"></p></section>
 
 
+<section id="monitor"><h2>Live monitor</h2>
+<p class="hint">Point this at an audit log the proxy is writing and watch calls land. It polls, it does not stream - a few seconds behind is fine for a human. The log has to be reachable from this browser (same site, or a server that allows it); the CLI version is <code>python3 mcpguard.py --monitor audit.jsonl</code>.</p>
+<div class="row"><input id="monitorUrl" placeholder="audit.jsonl address, e.g. audit.jsonl or https://.../audit.jsonl" style="flex:3">
+<label style="flex:1">Every <select id="monitorEvery"><option value="2000">2 seconds</option><option value="5000" selected>5 seconds</option><option value="15000">15 seconds</option></select></label></div>
+<div class="row"><button id="monitorStart" class="primary">Start watching</button><button id="monitorStop" disabled>Stop</button><button id="monitorDemo">Watch a pretend feed instead</button></div>
+<p id="monitorMsg" class="hint" role="status" aria-live="polite">Not watching yet. No log handy? The pretend feed shows what a busy minute looks like.</p>
+<div id="monitorStats" class="stats"></div><div id="monitorFeed"><p class="empty">New calls land here, newest first. Blocked ones stay at the top of your attention, not buried in a log file.</p></div></section>
+
+<section id="views"><h2>Saved views</h2>
+<p class="hint">The same four questions, every time: what blocked, what is waiting, what came from untrusted content. One click sets the filters above. Save your own once the defaults stop fitting.</p>
+<div class="row" id="viewBtns"></div>
+<div class="row"><input id="viewName" placeholder="Name this view, e.g. refunds from email" style="flex:2"><button id="viewSave">Save current filters as a view</button>
+<select id="viewSaved" style="flex:2"></select><button id="viewLoad">Apply</button><button id="viewDelete">Delete</button></div>
+<p id="viewMsg" class="hint" role="status" aria-live="polite"></p></section>
+
 <section id="history"><h2>Saved audits</h2>
-<p class="hint">Kept in this browser only, so you can see whether things are getting better or worse. Nothing is uploaded.</p>
+<p class="hint">Kept in this browser only, so you can see whether things are getting better or worse, and search old runs when someone asks what happened last Tuesday. Nothing is uploaded; saved rows are already redacted.</p>
+<div class="row"><input id="histSearch" placeholder="Search saved audits: refund untrusted, a tool, a session..." style="flex:3"><button id="histSearchBtn">Search saved audits</button></div>
+<div id="histHits"></div>
 <div class="row"><input id="histLabel" placeholder="Label, e.g. before policy change" style="flex:2"><button id="histSave">Save this audit</button><button id="histClear">Clear history</button></div>
 <div id="histList"><p class="empty">No saved audits yet. Run one above, then save it - future you will want the comparison.</p></div></section>
 
@@ -160,8 +180,12 @@
 
 <section><h2>Compliance mapping (premium)</h2><p>SOC 2 (CC6.1, CC6.6, CC7.2, CC8.1) and HIPAA (164.312) control mapping with evidence notes, in the premium full report. It's a mapping aid for reviewers, not a certification.</p><button id="complianceBtn">Preview compliance mapping (premium)</button><div id="compliance"></div></section>
 
-<section><h2>Wiring it up</h2><div class="tabs row"><button data-tab="mcp">MCP</button><button data-tab="langgraph">LangGraph</button><button data-tab="openai">OpenAI tools</button><button data-tab="ci">CI gate</button><button data-tab="slack">Slack / webhook alert</button><button data-tab="gha">GitHub Action</button><button data-tab="precommit">pre-commit</button><button data-tab="vscode">VS Code tasks</button></div>
-<pre id="snippet"></pre><button id="copySnippet">Copy snippet</button></section>
+<section><h2>Wiring it up</h2><div class="tabs row"><button data-tab="mcp">MCP</button><button data-tab="langgraph">LangGraph</button><button data-tab="openai">OpenAI tools</button><button data-tab="ci">CI gate</button><button data-tab="slack">Slack / webhook alert</button><button data-tab="gha">GitHub Action</button><button data-tab="precommit">pre-commit</button><button data-tab="vscode">VS Code tasks</button><button data-tab="policy-ci">Policy tests in CI</button></div>
+<pre id="snippet"></pre><button id="copySnippet">Copy snippet</button>
+<div id="ci"><h3>Policy as code, with a badge</h3>
+<p class="hint">Rules in the repo, expectations next to them, CI fails when a rule change breaks one. The badge below is from the three built-in cases run just now on this page - your repo badge comes from <code>--ci-badge examples/policy-tests.json</code> in the workflow.</p>
+<div class="row"><button id="ciBadgeBtn">Run the built-in policy tests</button><button id="ciCopyBadge">Copy badge markdown</button><button id="ciCopyWorkflow">Copy CI workflow</button></div>
+<p id="ciOut" class="hint" role="status" aria-live="polite">Not run yet. It takes a second and proves the rules still do what the cases say.</p></div></section>
 
 <section><h2>Or put it in front of the server</h2>
 <p>The page audits logs after the fact. <code>proxy.py</code> is the same checks inline: point your MCP client at it, it forwards everything to your real server except <code>tools/call</code>, which it checks first. Blocked calls get an error back and never arrive. Every decision lands in <code>audit.jsonl</code> - <code>python3 mcpguard.py --tail audit.jsonl --follow</code> if you want to watch.</p>
@@ -197,7 +221,11 @@
 <tr><td>Signed policy bundles, approval webhook</td><td>yes</td><td>yes</td></tr>
 <tr><td>Attack replay, policy grade, coverage map, fix-next list</td><td>yes</td><td>yes</td></tr>
 <tr><td>Jira / Linear issue text, saved playground scenarios</td><td>yes</td><td>yes</td></tr>
-<tr><td>Import from URL, paste detection, undo/redo policy edits</td><td>yes</td><td>yes</td></tr></table>
+<tr><td>Import from URL, paste detection, undo/redo policy edits</td><td>yes</td><td>yes</td></tr>
+<tr><td>Live monitor, session graph, blast-radius check</td><td>yes</td><td>yes</td></tr>
+<tr><td>Policy tests in CI with badge, markdown / Obsidian report</td><td>yes</td><td>yes</td></tr>
+<tr><td>Search across saved audits, saved views, command palette (Ctrl/⌘+K)</td><td>yes</td><td>yes</td></tr>
+<tr><td>Approval queue phone view</td><td>yes</td><td>yes</td></tr></table>
 <p>One-time payment, no subscription. Paste the key here, or pass it to the CLI with --licence.</p>
 <label>Licence key <input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"></label><button id="activate" class="primary">Activate premium</button><p id="licenceMsg"></p></section>
 
@@ -225,4 +253,9 @@ docker compose up</pre>
 </section>
 </main><footer><p>Rules, not a model. It blocks what your policy says to block.</p>
 <p><button id="demo2" class="primary">Run the refund sample again</button> <a class="btn" href="#install">Install</a> <a class="btn" href="#upgrade">Premium, one-time</a></p></footer>
+
+<div id="palette" hidden role="dialog" aria-modal="true" aria-label="Command palette">
+<div class="palette-box"><label>Jump to... <input id="paletteInput" placeholder="monitor, blast, export, install..." autocomplete="off"></label>
+<ul id="paletteList"></ul>
+<p class="hint">Arrow keys + Enter. Esc closes. Nothing runs until you pick.</p></div></div>
 <script src="app.js"></script></body></html>
