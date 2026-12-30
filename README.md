@@ -1,69 +1,44 @@
-# MCP Guard
+# mcp-guard
 
-**Your AI agent has API keys. One poisoned email can make it refund, export your customers, or delete records.**
+Small local tool I made after watching an agent follow instructions buried in an email. It checks tool calls before they run: allow, ask a human, or block. Nothing is sent anywhere - the page and the CLI both run on your machine.
 
-MCP Guard is a local permission proxy + audit vault for AI agent / MCP tool calls. Every proposed tool call is checked against your policy — allow, approve, or block — with dollar caps, rate caps, scope checks, secret redaction, and a provenance audit trail. It runs on your machine. Your keys and logs never leave it.
+Demo: https://amanvicky.github.io/mcp-guard/ (try the refund sample first)
 
+## Try it
 
-**Live demo:** https://amanvicky.github.io/mcp-guard/ — one-click attack demo, no install.
+Open `index.html`, or:
 
-## Free vs Premium — one-time, no monthly fee
+    python3 mcpguard.py --sample injection-refund
+    python3 mcpguard.py calls.json
+    python3 mcpguard.py calls.json --report
 
-| | Free | Premium |
-|---|---|---|
-| Price | Free | One-time, own forever |
-| Audits | 100 calls / audit | Unlimited |
-| Policy engine (allow/approve/block, $ caps, rate caps, scopes) | ✅ | ✅ |
-| Attack samples + dashboard | ✅ | ✅ |
-| Templates pack (finance, email, CRM, DevOps) | — | ✅ |
-| Risk report | Summary | Full |
-| Policy / audit vault export, team use | — | ✅ |
-| Audit vault export with provenance | — | ✅ |
-| CLI | ✅ | ✅ |
+Exit code is 1 when something gets blocked, so you can put it in CI. JSON, JSONL and CSV input; OpenAI `tool_calls` and LangChain traces are picked up too, mostly. A call looks like:
 
-No subscription. No server. BYOK. Pay once, paste your licence key, done.
+    {"tool": "create_refund", "args": {"amount": 420}, "cost_usd": 420,
+     "source": "untrusted", "scope": "write", "provenance": "email from support inbox"}
 
-## Who it's for
+`source` matters most. Anything destructive that came from untrusted content (email, a web page, a doc the agent read) gets blocked by default. Caps for spend per call / per run, call rate, and allowed scopes are in the policy section.
 
-Teams shipping AI agents with tool access (email, payments, CRM, files, APIs) who need a deterministic guardrail and an audit trail a security reviewer can read — without an enterprise IAM rollout.
+## Proxy mode
 
-## Run it
+`proxy.py` sits between an MCP client and server over stdio. It forwards JSON-RPC both ways, but checks `tools/call` first. Blocked calls never reach the server - the client gets an error back instead. Calls marked approve wait for a yes/no on stderr... actually on a control file, see proxy.py header. Every decision goes to `audit.jsonl`.
 
-```bash
-# Web app (no install)
-open index.html        # or: python3 -m http.server 8000
+    python3 proxy.py --policy policy.json -- python3 your_mcp_server.py
 
-# CLI
-python3 mcpguard.py --sample injection-refund
-python3 mcpguard.py your-tool-calls.json
-python3 mcpguard.py your-tool-calls.json --report
-python3 mcpguard.py --sample injection-transfer
-python3 mcpguard.py --template finance --licence YOUR-KEY your-tool-calls.json  # premium
-python3 mcpguard.py --export-policy --licence YOUR-KEY   # premium
-```
+## Free / premium
 
-Input: JSON list of calls — `{"tool", "args", "cost_usd", "source": "user|agent|untrusted", "scope", "provenance"}`.
-Exit code 1 if any call is blocked, so it can gate CI.
+Free: audits up to 100 calls, policy builder, approval queue, samples, summary report, CLI, proxy.
+Premium (one-time, no subscription): unlimited audits, template policies (finance, support inbox, CRM, devops), full report with SOC 2 / HIPAA mapping notes, policy and audit export, team roles.
 
-## Honest limits
+Paste the licence key in the page, or pass `--licence` to the CLI.
 
-Deterministic policy engine, not a tuned model. It blocks what your policy forbids and escalates untrusted-source calls; it cannot judge intent inside an allowed tool. Sell/use it as a guardrail + audit layer, not proof of safety. Put the CLI in your agent loop for inline gating; the web app audits recorded/proposed calls.
+## What it won't do
+
+This is a set of rules, not a model. If your policy allows `send_email`, it won't notice the email is a bad idea. I'd rather say that plainly than sell it as "agent safety".
 
 ## Tests
 
-```bash
-python3 -m unittest discover -s tests -v
-python3 bench.py
-```
+    python3 -m unittest discover -s tests -v
+    python3 bench.py
 
-## Integrate
-
-MCP, LangGraph, OpenAI tools and CI snippets are in the web app (Integrate section) — audit proposed calls, block on verdict, exit 1 gates CI.
-
-## What's new in v0.2.0
-
-Approval queue (approve/reject, decision log), policy builder with saved policies + test-live, session/run grouping, anomaly detection (burst / unusual tool / amount spike), SOC 2 + HIPAA compliance mapping in the premium full report, Slack/webhook alert snippet, JSONL/CSV/OpenAI/LangChain import, keyboard shortcuts (`Ctrl/⌘+Enter` run, `/` search, `d` demo, `a` approvals, `?` help). See CHANGELOG.md.
-
-## Snapshots
-
-The live demo shows, top to bottom: hero with one-click live attack demo; tool-call input with sample attacks and multi-format import; policy builder (templates, per-tool rules, caps, saved policies); audit + risk score with anomaly flags and session chips; approval queue; compliance mapping; integration snippets (MCP, LangGraph, OpenAI tools, CI, Slack/webhook); free-vs-premium table and FAQ. Open the demo and click the attack demo to see the blocked-refund view in seconds.
+Bench is 8 hand-written cases - a sanity check, not a result. Notes in CHANGELOG.md.

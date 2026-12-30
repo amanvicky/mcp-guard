@@ -1,29 +1,33 @@
-*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#070b18;color:#e8ecf8;line-height:1.5}
-.hero,main,footer{max-width:1020px;margin:auto;padding:24px}nav{display:flex;justify-content:space-between;align-items:center}
-h1{font-size:52px;line-height:1.05;margin:28px 0 14px}h1 span{color:#ff8787}.sub{font-size:19px;color:#c3cbE6;max-width:760px}
-.badge{background:#24365e;padding:5px 12px;border-radius:99px;font-size:13px}.trust{color:#9fe8b1}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:22px 0}
-.cards div{background:#121a33;border:1px solid #26325c;border-radius:14px;padding:16px;font-size:22px}.cards b{display:block;font-size:16px;margin:6px 0}.cards small{font-size:13px;color:#aeb9d9}
-section{background:#111830;border:1px solid #26325c;border-radius:16px;padding:20px;margin:16px 0}
-textarea,input,select{background:#070b18;color:#e8ecf8;border:1px solid #33427a;border-radius:9px;padding:10px;width:100%;margin:6px 0}
-label{display:block;margin:8px 0}button,.btn{background:#24365e;color:#fff;border:0;border-radius:9px;padding:10px 15px;margin:4px;cursor:pointer;text-decoration:none;display:inline-block;font-size:15px}
-button.primary{background:#2f9e44}button.big{font-size:18px;padding:14px 20px}.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
-.stats{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.stat{background:#070b18;border-radius:10px;padding:12px 18px;font-size:19px}
-.card{border-left:6px solid #888;background:#070b18;border-radius:9px;padding:11px 14px;margin:8px 0}
-.allow{border-color:#2f9e44}.approve{border-color:#f2b705}.block{border-color:#e03131}code{color:#9fd0ff;word-break:break-all}
-#tools label{display:flex;justify-content:space-between;align-items:center;gap:12px}#tools select{width:160px}
-table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #26325c;padding:9px;text-align:left}
-pre{background:#070b18;border:1px solid #26325c;border-radius:10px;padding:14px;overflow:auto;white-space:pre-wrap}
-.bar{display:flex;height:26px;border-radius:8px;overflow:hidden;margin:10px 0}.bar div{display:flex;align-items:center;justify-content:center;font-size:13px;min-width:0}
-.risk{font-size:22px;padding:14px;border-radius:12px;background:#070b18;margin:12px 0}.risk b{font-size:34px}
-details{margin:10px 0}summary{cursor:pointer;font-weight:600}
-@media(max-width:640px){h1{font-size:34px}.sub{font-size:16px}}
-
-.hint{color:#9aa7cc;font-size:14px}kbd{background:#24365e;border-radius:5px;padding:1px 7px}
-:focus-visible{outline:2px solid #7cc4ff;outline-offset:2px}button:hover{filter:brightness(1.2)}
-.anomaly{border-left:6px solid #b197fc;background:#171233;border-radius:9px;padding:10px 14px;margin:8px 0}
-.session{display:inline-block;background:#070b18;border:1px solid #26325c;border-radius:99px;padding:5px 13px;margin:3px}
-.queue-card{border-left:6px solid #f2b705;background:#070b18;border-radius:9px;padding:11px 14px;margin:8px 0}
-.decided{opacity:.65}.badge-anomaly{background:#3b2a6b;border-radius:99px;padding:1px 9px;font-size:12px}
-@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+/* plain on purpose */
+body{font:16px/1.55 -apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:#faf9f6;color:#222}
+.hero,main,footer{max-width:880px;margin:0 auto;padding:20px}
+nav{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding-bottom:10px}
+h1{font-size:34px;line-height:1.2;margin:26px 0 10px;font-weight:650}
+h2{font-size:20px;margin:4px 0 10px} .sub{font-size:17px;color:#444;max-width:680px}
+.badge{border:1px solid #bbb;border-radius:3px;padding:2px 8px;font-size:13px;color:#555}
+.trust{color:#555;font-size:14px} ul.plain{padding-left:20px;color:#333} ul.plain li{margin:5px 0}
+section{border-top:1px solid #ddd;padding:18px 0;margin:6px 0}
+textarea,input,select{background:#fff;color:#222;border:1px solid #bbb;border-radius:3px;padding:8px;width:100%;margin:5px 0;font:inherit}
+label{display:block;margin:8px 0} button,.btn{background:#eee;color:#222;border:1px solid #aaa;border-radius:3px;padding:8px 13px;margin:3px;cursor:pointer;text-decoration:none;display:inline-block;font-size:15px}
+button:hover{background:#e2e2e2} button.primary{background:#1c6b2a;border-color:#1c6b2a;color:#fff}
+button.big{font-size:16px;padding:11px 18px} .row{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.stat{border:1px solid #ccc;padding:8px 14px;background:#fff}
+.card{border-left:4px solid #999;background:#fff;padding:9px 12px;margin:7px 0}
+.allow{border-color:#1c6b2a}.approve{border-color:#c49000}.block{border-color:#b00020}
+code{font-family:ui-monospace,Menlo,monospace;font-size:14px;word-break:break-all}
+#tools label{display:flex;justify-content:space-between;align-items:center;gap:12px}#tools select{width:150px}
+table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #ddd;padding:7px;text-align:left}
+pre{background:#f1efe9;border:1px solid #ddd;padding:12px;overflow:auto;white-space:pre-wrap;font-size:14px}
+.bar{display:flex;height:24px;overflow:hidden;margin:10px 0;border:1px solid #ccc}.bar div{display:flex;align-items:center;justify-content:center;font-size:13px;min-width:0;color:#fff}
+.risk{font-size:18px;padding:12px;border:1px solid #ccc;background:#fff;margin:10px 0}.risk b{font-size:28px}
+details{margin:9px 0}summary{cursor:pointer} .hint{color:#666;font-size:14px}
+kbd{background:#eee;border:1px solid #ccc;border-bottom-width:2px;border-radius:3px;padding:0 6px;font-size:13px}
+:focus-visible{outline:2px solid #2050a0;outline-offset:2px}
+.anomaly{border-left:4px solid #6b4fa0;background:#fff;padding:9px 12px;margin:7px 0}
+.session{display:inline-block;border:1px solid #ccc;background:#fff;padding:3px 10px;margin:3px;font-size:14px}
+.queue-card{border-left:4px solid #c49000;background:#fff;padding:9px 12px;margin:7px 0}
+.decided{opacity:.6}.badge-anomaly{background:#ece5f5;padding:1px 8px;font-size:12px}
+footer{color:#666;font-size:14px;border-top:1px solid #ddd}
+@media(max-width:640px){h1{font-size:27px}}
+@media print{button,.row{display:none}}

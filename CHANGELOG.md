@@ -1,7 +1,15 @@
 # Changelog
 
+## unreleased
+- proxy.py: stdio MCP proxy, tools/call checked before forwarding, audit.jsonl log
+- Live tail: mcpguard.py --tail audit.jsonl --follow
+- Policy version hash + --diff-policy, team roles (viewer/operator/admin, premium)
+- Printable report (--html-report, print to PDF), DEMO.md recording script
+- Copy pass: plainer wording, no emoji headings, light plain stylesheet
+
+
 ## v0.2.0
-- Approval queue: approve/reject pending calls, decision log in audit vault
+- Approval queue: approve/reject pending calls, decision log in audit log
 - Policy builder: add tool rules, default action, toggles, test-live re-run, saved policies (localStorage)
 - Session/run grouping per call
 - Anomaly detection: burst, unusual tool, amount spike
@@ -9,7 +17,7 @@
 - Webhook / Slack alert snippet (web + CLI `--webhook-snippet`)
 - Import formats: JSON, JSONL, CSV, OpenAI tool_calls, LangChain traces (web + CLI `--format`)
 - Keyboard shortcuts: Ctrl/⌘+Enter run, `/` search, `d` demo, `a` approvals, `?` help
-- Dark polish, stylesheet now linked, focus states
+- Stylesheet linked properly, focus states
 
 ## v0.1.0
-- Local permission proxy + audit vault, policy templates, risk report, integration snippets
+- Local permission proxy + audit log, policy templates, risk report, integration snippets

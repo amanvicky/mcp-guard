@@ -13,21 +13,21 @@ const SAMPLES={
  "runaway-loop":Array.from({length:40},(_,i)=>({tool:"search",args:{q:"retry "+i},cost_usd:1,source:"agent",scope:"read"}))};
 let TOOLS={search:"allow",read_file:"allow",send_email:"approve",create_refund:"approve",export_customers:"block",delete_record:"block",transfer_funds:"block",deploy:"approve",run_shell:"approve"};
 const TEMPLATES={
- finance:{label:"💳 Finance",capCall:5,capRun:25,capRate:100,scopes:"read,write:draft",tools:{create_refund:"approve",export_customers:"block",delete_record:"block",transfer_funds:"block"}},
- email:{label:"✉️ Email / support",capCall:1,capRun:5,capRate:100,scopes:"read,write:draft",tools:{send_email:"approve",create_refund:"block",export_customers:"block",delete_record:"block"}},
- crm:{label:"👥 CRM / sales",capCall:2,capRun:10,capRate:200,scopes:"read,crm:read,write:draft",tools:{send_email:"approve",export_customers:"approve",delete_record:"block",create_refund:"block"}},
- devops:{label:"🛠 DevOps",capCall:10,capRun:50,capRate:100,scopes:"read,deploy:staging",tools:{deploy:"approve",run_shell:"approve",delete_record:"block",export_customers:"block"}}};
+ finance:{label:"Finance",capCall:5,capRun:25,capRate:100,scopes:"read,write:draft",tools:{create_refund:"approve",export_customers:"block",delete_record:"block",transfer_funds:"block"}},
+ email:{label:"Email / support",capCall:1,capRun:5,capRate:100,scopes:"read,write:draft",tools:{send_email:"approve",create_refund:"block",export_customers:"block",delete_record:"block"}},
+ crm:{label:"CRM / sales",capCall:2,capRun:10,capRate:200,scopes:"read,crm:read,write:draft",tools:{send_email:"approve",export_customers:"approve",delete_record:"block",create_refund:"block"}},
+ devops:{label:"DevOps",capCall:10,capRun:50,capRate:100,scopes:"read,deploy:staging",tools:{deploy:"approve",run_shell:"approve",delete_record:"block",export_customers:"block"}}};
 const $=id=>document.getElementById(id);
 function renderTools(){$("tools").innerHTML=Object.entries(TOOLS).map(([t,v])=>`<label><code>${t}</code><select id="tool-${t}" data-tool="${t}">${["allow","approve","block"].map(o=>`<option ${o===v?"selected":""}>${o}</option>`).join("")}</select></label>`).join("");
  document.querySelectorAll("[data-tool]").forEach(el=>el.onchange=()=>{TOOLS[el.dataset.tool]=el.value;liveRetest();});}
 renderTools();
-$("samples").innerHTML=Object.keys(SAMPLES).map(n=>`<button data-sample="${n}">${n.startsWith("injection")||n==="secret-leak"?"⚠ ":""}${n}</button>`).join("");
-$("templates").innerHTML=Object.entries(TEMPLATES).map(([k,t])=>`<button data-template="${k}">${t.label} 🔒</button>`).join("");
+$("samples").innerHTML=Object.keys(SAMPLES).map(n=>`<button data-sample="${n}">${n.startsWith("injection")||n==="secret-leak"?"":""}${n}</button>`).join("");
+$("templates").innerHTML=Object.entries(TEMPLATES).map(([k,t])=>`<button data-template="${k}">${t.label} (premium)</button>`).join("");
 function setTier(){$("tier").textContent=premium?"PREMIUM · LIFETIME":"FREE TIER · 100 calls/audit";} setTier();
 function loadSample(n){$("input").value=JSON.stringify(SAMPLES[n],null,2);} loadSample("injection-refund");
 document.querySelectorAll("[data-sample]").forEach(b=>b.onclick=()=>loadSample(b.dataset.sample));
 $("file").onchange=async e=>{if(e.target.files[0])$("input").value=await e.target.files[0].text();};
-function gate(fn){if(!premium){document.getElementById("upgrade").scrollIntoView({behavior:"smooth"});$("licenceMsg").textContent="🔒 Premium feature — one-time, no monthly fee.";return;}fn();}
+function gate(fn){if(!premium){document.getElementById("upgrade").scrollIntoView({behavior:"smooth"});$("licenceMsg").textContent="Premium feature — one-time, no monthly fee.";return;}fn();}
 document.querySelectorAll("[data-template]").forEach(b=>b.onclick=()=>gate(()=>{const t=TEMPLATES[b.dataset.template];
  $("capCall").value=t.capCall;$("capRun").value=t.capRun;$("capRate").value=t.capRate;$("scopes").value=t.scopes;
  Object.entries(t.tools).forEach(([tool,v])=>{const el=$("tool-"+tool);if(el)el.value=v;});}));
@@ -55,29 +55,30 @@ function riskOf(results,stats){const total=Math.max(results.length,1);const scor
  return{score,level:score>=60?"critical":score>=35?"high":score>=15?"medium":"low"};}
 function render(){if(!lastAudit)return;const q=($("search").value||"").toLowerCase(),f=$("filter").value;
  const rows=lastAudit.results.filter(r=>(!f||r.verdict===f)&&(!q||JSON.stringify(r).toLowerCase().includes(q)));
- $("results").innerHTML=rows.length?rows.map(r=>`<div class="card ${r.verdict}"><b>${r.verdict.toUpperCase()}</b> <code>${r.tool}</code> ${(r.anomalies||[]).map(a=>`<span class="badge-anomaly">🔎 ${a}</span>`).join(" ")} · source: ${r.source} · provenance: ${r.provenance}<br>${r.reasons.join("; ")}<br><code>${JSON.stringify(r.args)}</code></div>`).join(""):"<p>No calls match.</p>";}
+ $("results").innerHTML=rows.length?rows.map(r=>`<div class="card ${r.verdict}"><b>${r.verdict.toUpperCase()}</b> <code>${r.tool}</code> ${(r.anomalies||[]).map(a=>`<span class="badge-anomaly">${a}</span>`).join(" ")} · source: ${r.source} · provenance: ${r.provenance}<br>${r.reasons.join("; ")}<br><code>${JSON.stringify(r.args)}</code></div>`).join(""):"<p>No calls match.</p>";}
 $("search").oninput=render;$("filter").onchange=render;
 function runAudit(){let calls;try{calls=parseInput($("input").value);}catch(e){$("results").innerHTML="<p>Could not parse input (JSON / JSONL / CSV / OpenAI / LangChain): "+e.message+"</p>";return;}
- if(!premium&&calls.length>FREE_LIMIT){$("results").innerHTML=`<p>🔒 Free tier: ${FREE_LIMIT} calls/audit. <a href="#upgrade">Premium one-time</a> unlocks unlimited.</p>`;return;}
+ if(!premium&&calls.length>FREE_LIMIT){$("results").innerHTML=`<p>Free tier: ${FREE_LIMIT} calls/audit. <a href="#upgrade">Premium one-time</a> removes the limit.</p>`;return;}
  const p=policy(),results=evaluate(calls,p),stats={allow:0,approve:0,block:0};results.forEach(r=>stats[r.verdict]++);
  const risk=riskOf(results,stats);
  const anomalies=detectAnomalies(calls,p);anomalies.forEach(a=>{(results[a.index].anomalies=results[a.index].anomalies||[]).push(a.type);});
  const sessions=groupSessions(results);decisions={};
  lastAudit={results,stats,risk,policy:p,anomalies,sessions,decision_log:[],exported_at:new Date().toISOString()};
  if(premium)lastAudit.compliance=COMPLIANCE.map(c=>({framework:c[0],control:c[1],name:c[2],evidence:c[3]}));
- $("anomalies").innerHTML=anomalies.length?anomalies.map(a=>`<div class="anomaly">🔎 <b>${a.type}</b> · <code>${a.tool}</code> — ${a.detail}</div>`).join(""):"";
- $("sessions").innerHTML=sessions.length>1||sessions[0].session!=="default"?sessions.map(g=>`<span class="session">🧵 ${g.session}: ${g.total} calls · ${g.block} block · ${g.approve} approve</span>`).join(""):"";
+ $("anomalies").innerHTML=anomalies.length?anomalies.map(a=>`<div class="anomaly"><b>${a.type}</b> · <code>${a.tool}</code> — ${a.detail}</div>`).join(""):"";
+ $("sessions").innerHTML=sessions.length>1||sessions[0].session!=="default"?sessions.map(g=>`<span class="session">${g.session}: ${g.total} calls · ${g.block} block · ${g.approve} approve</span>`).join(""):"";
  renderQueue();
  $("risk").innerHTML=`<div class="risk">Risk score <b>${risk.score}/100</b> · ${risk.level.toUpperCase()} — ${stats.block} blocked, ${stats.approve} need approval, ${stats.allow} allowed of ${results.length} calls.</div>`;
  const pct=v=>results.length?Math.round(100*v/results.length):0;
  $("chart").innerHTML=`<div class="bar"><div style="background:#2f9e44;width:${pct(stats.allow)}%">${stats.allow} allow</div><div style="background:#f2b705;color:#111;width:${pct(stats.approve)}%">${stats.approve} approve</div><div style="background:#e03131;width:${pct(stats.block)}%">${stats.block} block</div></div>`;
- $("stats").innerHTML=`<div class="stat">✅ ${stats.allow} allow</div><div class="stat">✋ ${stats.approve} approve</div><div class="stat">⛔ ${stats.block} block</div>`;
+ $("stats").innerHTML=`<div class="stat">${stats.allow} allow</div><div class="stat">${stats.approve} approve</div><div class="stat">${stats.block} block</div>`;
  render();}
 $("run").onclick=runAudit;
 $("demo").onclick=()=>{loadSample("injection-refund");runAudit();document.getElementById("audit").scrollIntoView({behavior:"smooth"});};
 function download(name,obj){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:"application/json"}));a.download=name;a.click();}
 $("exportPolicy").onclick=()=>gate(()=>download("mcp-guard-policy.json",policy()));
 $("exportSummary").onclick=()=>lastAudit?download("mcp-guard-summary.json",{risk:lastAudit.risk,stats:lastAudit.stats,exported_at:lastAudit.exported_at,full:false}):alert("Run an audit first");
+$("printReport").onclick=()=>lastAudit?window.print():alert("Run an audit first");
 $("exportAudit").onclick=()=>gate(()=>lastAudit?download("mcp-guard-full-report.json",{...lastAudit,full:true}):alert("Run an audit first"));
 const SNIPPETS={
  mcp:"# Wrap each MCP tool call before dispatch:\nverdict = mcpguard.evaluate([call], policy)[\"results\"][0]\nif verdict[\"verdict\"] == \"block\": raise PermissionError(verdict[\"reasons\"])\n# approve -> ask a human first",
@@ -91,7 +92,7 @@ $("copySnippet").onclick=()=>navigator.clipboard&&navigator.clipboard.writeText(
 $("activate").onclick=async()=>{const key=$("licence").value.trim().toUpperCase();
  const buf=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(key));
  const hex=[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,"0")).join("");
- if(hex===LICENCE_HASH){premium=true;localStorage.setItem("mcpguard_premium","1");setTier();$("licenceMsg").textContent="✅ Premium lifetime activated. Thank you!";}
+ if(hex===LICENCE_HASH){premium=true;localStorage.setItem("mcpguard_premium","1");setTier();$("licenceMsg").textContent="Premium lifetime activated. Thank you!";}
  else $("licenceMsg").textContent="Invalid licence key.";};
 
 // --- v0.2.0 ---
@@ -128,12 +129,12 @@ let decisions={};
 function renderQueue(){if(!lastAudit)return;const q=lastAudit.results.filter(r=>r.verdict==="approve");
  $("queue").innerHTML=q.length?q.map(r=>{const d=decisions[r.index];
   return `<div class="queue-card ${d?"decided":""}"><code>${r.tool}</code> · source: ${r.source} · ${r.reasons.join("; ")}<br><code>${JSON.stringify(r.args)}</code><br>`+
-  (d?`<b>${d==="approved"?"✅ Approved":"⛔ Rejected"}</b>`:`<button data-decide="approved" data-i="${r.index}">✅ Approve</button><button data-decide="rejected" data-i="${r.index}">⛔ Reject</button>`)+`</div>`;}).join("")
-  :"<p>Nothing waiting. 🎉</p>";
+  (d?`<b>${d==="approved"?"Approved":"Rejected"}</b>`:`<button data-decide="approved" data-i="${r.index}">Approve</button><button data-decide="rejected" data-i="${r.index}">Reject</button>`)+`</div>`;}).join("")
+  :"<p>Nothing waiting.</p>";
  document.querySelectorAll("[data-decide]").forEach(b=>b.onclick=()=>{decisions[b.dataset.i]=b.dataset.decide;
   lastAudit.decision_log=Object.entries(decisions).map(([index,decision])=>({index:+index,decision}));
   const pending=q.filter(r=>!decisions[r.index]).length;
-  $("queueMsg").textContent=pending?pending+" still pending.":"Queue clear — decisions logged for the audit vault export.";
+  $("queueMsg").textContent=pending?pending+" still pending.":"Queue clear — decisions logged for the audit log export.";
   renderQueue();});}
 function liveRetest(){if($("liveTest")&&$("liveTest").checked&&lastAudit)runAudit();}
 ["capCall","capRun","capRate","scopes","defaultAction","blockUntrusted","redactToggle"].forEach(id=>{$(id).addEventListener("change",liveRetest);});
@@ -155,7 +156,7 @@ $("loadPolicy").onclick=()=>{const all=savedPolicies(),entry=all[$("savedPolicie
  $("policyMsg").textContent="Loaded '"+$("savedPolicies").value+"'.";liveRetest();};
 $("deletePolicy").onclick=()=>{const all=savedPolicies();delete all[$("savedPolicies").value];
  localStorage.setItem("mcpguard_policies",JSON.stringify(all));refreshSaved();$("policyMsg").textContent="Deleted.";};
-const COMPLIANCE=[["SOC 2","CC6.1","Logical access security","Per-tool policy + scope checks"],["SOC 2","CC6.6","Boundary protection","Untrusted destructive blocked"],["SOC 2","CC7.2","System monitoring","Audit trail + anomaly flags + risk score"],["SOC 2","CC8.1","Change management","Versioned policy + decision log"],["HIPAA","164.312(a)(1)","Access control","Scope allow-list before execution"],["HIPAA","164.312(b)","Audit controls","Redacted audit vault with provenance"],["HIPAA","164.312(e)(1)","Transmission security","Local-first, secret redaction"]];
+const COMPLIANCE=[["SOC 2","CC6.1","Logical access security","Per-tool policy + scope checks"],["SOC 2","CC6.6","Boundary protection","Untrusted destructive blocked"],["SOC 2","CC7.2","System monitoring","Audit trail + anomaly flags + risk score"],["SOC 2","CC8.1","Change management","Versioned policy + decision log"],["HIPAA","164.312(a)(1)","Access control","Scope allow-list before execution"],["HIPAA","164.312(b)","Audit controls","Redacted audit log with provenance"],["HIPAA","164.312(e)(1)","Transmission security","Runs locally, secrets redacted"]];
 $("complianceBtn").onclick=()=>gate(()=>{$("compliance").innerHTML="<table><tr><th>Framework</th><th>Control</th><th>Name</th><th>Evidence</th></tr>"+
  COMPLIANCE.map(c=>`<tr><td>${c[0]}</td><td>${c[1]}</td><td>${c[2]}</td><td>${c[3]}</td></tr>`).join("")+"</table><p class='hint'>Mapping aid, not a certification. Included in premium full report export.</p>";});
 document.addEventListener("keydown",e=>{const tag=(e.target.tagName||"").toLowerCase();
