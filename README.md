@@ -89,3 +89,10 @@ English under every verdict, fixes for blocked calls, Notion/Sheets CSV,
 a team invite file you send yourself, local usage counts, broken-log
 repair, and offline use after the first load. See docs/v1.3.md.
 Try: --tour, --sample-data, --recommend-policy, --explain, --autofix.
+
+v1.4 is about poking at it: an editable attack playground on the
+page, policy library search, saved audit history, two policies
+compared side by side, Slack/Discord alert preview with a test
+button, a cron generator, and API + changelog pages. See
+docs/v1.4.md. Try: --playground, --library-search finance,
+--compare-policy other.json, --cron 1d.

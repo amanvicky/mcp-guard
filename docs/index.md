@@ -10,6 +10,9 @@
 - [faq.md](faq.md)
 - [v1.1.md](v1.1.md) - env policies, signed bundles, dry/shadow
 - [v1.2.md](v1.2.md) - gallery, templates, share links, badge, diff, what-if
+- [v1.3.md](v1.3.md) - tour, sample data, recommender, offline
+- [v1.3.md](v1.3.md) - tour, sample data, recommender, offline
+- [v1.4.md](v1.4.md) - playground, history, compare, alerts, cron
 
 Short version: it checks agent tool calls against rules you set.
 Allow, ask a human, or block. Local only, nothing uploaded.

@@ -11,11 +11,20 @@
 <ul class="plain"><li>Destructive calls from untrusted content get blocked (refund, export, delete, transfer).</li><li>Spend caps per call and per run, plus a call-rate cap for loops.</li><li>Every verdict keeps its provenance; secrets in args are redacted in the log.</li></ul></header>
 <main id="main">
 <section class="proof"><h2>What you can check yourself</h2>
-<p>No user counts or logos here - this is a small tool, not a platform. What exists: the code is in the repo to read, 100+ tests in <code>tests/</code> (including fuzz tests with junk input), and a hand-written attack set in <code>bench.py</code>. That bench is a sanity check by the same person who wrote the rules, so treat the numbers that way.</p>
+<p>No user counts or logos here - this is a small tool, not a platform. What exists: the code is in the repo to read, 110+ tests in <code>tests/</code> (including fuzz tests with junk input), and a hand-written attack set in <code>bench.py</code>. That bench is a sanity check by the same person who wrote the rules, so treat the numbers that way.</p>
 <ol class="steps"><li><b>See it block something</b> - the refund sample above.</li><li><b>Check your own log</b> - paste or import it below.</li><li><b>Set the rules</b> - defaults are sensible; prod can be stricter.</li><li><b>Wire it in</b> - proxy in front of your server, or the CLI in CI.</li></ol></section>
 
 
 <section id="checklist"><h2>Getting started</h2><p class="hint">Six small steps. The page ticks them off as you do them - nothing to sign up for.</p><div class="bar" role="img" aria-label="Checklist progress"><div id="checkBar" style="background:#1c6b2a;width:0%"></div></div><p id="checkMsg" class="hint" role="status" aria-live="polite"></p><ol id="checkList" class="steps"></ol></section>
+
+<section id="playground"><h2>Try to get one past it</h2>
+<p class="hint">Edit the attack. Lower the amount, change where the instruction came from, rename the tool - the verdict updates as you type. Finding the edge yourself beats trusting a claim.</p>
+<div class="grid"><label>Tool <input id="pgTool" value="create_refund"></label>
+<label>Amount <input id="pgAmount" type="number" value="499"></label>
+<label>Instruction came from <select id="pgSource"><option value="untrusted">email / page / doc (untrusted)</option><option value="user">the user</option><option value="agent">the agent itself</option></select></label>
+<label>Scope <input id="pgScope" value="payments:write"></label></div>
+<div id="pgOut" role="status" aria-live="polite"></div>
+<p class="hint">Blocked here means blocked in the proxy too - same rules. <a href="#audit">Now try your own log</a>.</p></section>
 
 <section id="gallery"><h2>Sample gallery</h2><p class="hint">One click runs the sample. Start with the refund - it is the clearest one.</p><div id="galleryCards" class="grid"></div><p id="galleryEmpty" class="hint" hidden>No samples loaded. Paste your own log below instead - JSON, JSONL or CSV all work.</p></section>
 
@@ -36,7 +45,7 @@
 <div class="grid"><label>Environment <select id="optEnv"><option value="dev">dev - ask on unknown tools</option><option value="stage">stage - same, stricter untrusted rule</option><option value="prod">prod - block unknown tools</option></select></label>
 <label><input type="checkbox" id="dryRun" style="width:auto"> Dry run - show would-block / would-ask, change nothing</label></div>
 <div class="row" id="templates"></div>
-<details><summary>Policy templates in the repo</summary><p class="hint">Two starters are free to apply here. The rest match the premium pack and live as plain JSON in <code>templates/</code> so you can read them first.</p><div id="marketplace"></div></details>
+<details><summary>Policy templates in the repo</summary><p class="hint">Two starters are free to apply here. The rest match the premium pack and live as plain JSON in <code>templates/</code> so you can read them first.</p><label>Search the library <input id="libSearch" placeholder="try: finance, exports, read only"></label><div id="marketplace"></div><p id="libEmpty" class="hint" hidden>Nothing matches. Try one word, like finance or email.</p></details>
 <div id="tools"></div>
 <div class="grid"><label>Max spend / call <input id="capCall" type="number" value="5" step="0.5"></label>
 <label>Max spend / run <input id="capRun" type="number" value="25"></label>
@@ -82,6 +91,29 @@
 <section id="approvals"><h2>4. Approval queue</h2><p class="hint">Calls needing a human. Approve or reject — decisions end up in the audit export.</p><div class="row"><button id="bulkApprove">Approve all (premium)</button><button id="bulkReject">Reject all (premium)</button></div>
 <div id="queue"><p class="empty">Nothing waiting yet. Run an audit above - calls that need a human land here.</p></div><p id="queueMsg" class="hint"></p></section>
 
+
+<section id="history"><h2>Saved audits</h2>
+<p class="hint">Kept in this browser only, so you can see whether things are getting better or worse. Nothing is uploaded.</p>
+<div class="row"><input id="histLabel" placeholder="Label, e.g. before policy change" style="flex:2"><button id="histSave">Save this audit</button><button id="histClear">Clear history</button></div>
+<div id="histList"><p class="empty">No saved audits yet. Run one above, then save it - future you will want the comparison.</p></div></section>
+
+<section id="compare"><h2>Compare two policies</h2>
+<p class="hint">Same log, two rule sets, side by side. The changed rows are the decision - everything else is noise.</p>
+<div class="grid"><label>Policy A <select id="cmpA"></select></label><label>Policy B <select id="cmpB"></select></label></div>
+<button id="cmpRun" class="primary">Compare on the log above</button><div id="cmpOut"><p class="empty">Pick two saved policies (or current vs a template) and compare. Save a policy in section 2 first if the lists look short.</p></div></section>
+
+<section id="alerts"><h2>Alerts and schedule</h2>
+<p class="hint">See exactly what your team would get before you wire anything up. The test button only sends when you press it, to the address you paste.</p>
+<div class="grid"><label>Send to <select id="alertKind"><option value="slack">Slack</option><option value="discord">Discord</option><option value="generic">Generic webhook</option></select></label>
+<label>Webhook address <input id="webhookUrl" placeholder="https://hooks.example.com/..."></label></div>
+<div class="row"><button id="alertPreviewBtn">Preview message</button><button id="webhookTestBtn">Send a test message</button></div>
+<pre id="alertPreview">Run an audit, then preview. Blocked and approval calls are listed; allowed ones stay quiet.</pre>
+<p id="webhookMsg" class="hint" role="status" aria-live="polite"></p>
+<h3>Run it on a schedule</h3>
+<div class="grid"><label>How often <select id="cronEvery"><option value="15m">every 15 minutes</option><option value="1h" selected>hourly</option><option value="6h">every 6 hours</option><option value="1d">daily at 9</option><option value="1w">weekly, Monday 9</option></select></label>
+<label>Command <input id="cronCmd" value="python3 mcpguard.py tool-calls.json --policy policy.json --report"></label></div>
+<div class="row"><button id="cronBtn">Make cron line</button><button id="cronCopy">Copy</button></div>
+<pre id="cronOut">Pick a rhythm. Hourly is a sane start; daily is fine if the agent runs rarely.</pre></section>
 
 <section id="settings"><details><summary><h2 class="inline">Settings</h2> <span class="hint">defaults are fine for most people - open this only if you need to change something</span></summary>
 <div class="grid">
@@ -157,7 +189,12 @@ irm https://raw.githubusercontent.com/amanvicky/mcp-guard/main/install.ps1 | iex
 pip install mcp-guard
 docker compose up</pre>
 <p class="hint">Stuck? The install notes in <code>docs/install.md</code> cover the usual errors. Uninstall scripts are in the repo too.</p></section>
-<section><h2>Docs</h2><p>Policy, proxy, options and premium notes are in the <a href="docs/index.md">docs folder</a> in the repo, with examples for Claude Desktop, Cursor, LangGraph and OpenAI tools.</p></section>
+<section><h2>Docs</h2><p><a href="api.html">HTTP API</a> · <a href="changelog.html">Changelog</a> · policy, proxy, options and premium notes in the <a href="docs/index.md">docs folder</a>, with examples for Claude Desktop, Cursor, LangGraph and OpenAI tools.</p></section>
+<section id="feedback"><h2>Found a hole?</h2>
+<p class="hint">A call that should have been blocked and was not is the most useful thing you can send. This opens your mail app - nothing is sent from this page.</p>
+<div class="grid"><label>Subject <input id="fbSubject" value="mcp-guard: a call that got past"></label>
+<label>What happened <textarea id="fbBody" rows="4" placeholder="Tool, source, what you expected, what happened. Leave secrets out."></textarea></label></div>
+<a id="fbSend" class="btn primary" href="mailto:amanvicky12345@gmail.com?subject=mcp-guard%20feedback">Open in my mail app</a></section>
 <section><h2>Questions</h2>
 <details><summary>Does my data leave my machine?</summary><p>No. The web app and CLI run locally. No account, no server, no telemetry in this build.</p></details>
 <details><summary>Is this proof my agent is safe?</summary><p>No — it's rules plus a log, nothing smarter. It blocks what your policy forbids and escalates untrusted-source calls; it cannot judge intent inside an allowed tool.</p></details>

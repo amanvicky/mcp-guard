@@ -128,7 +128,7 @@ const SNIPPETS={
  openai:"// OpenAI tools: audit proposed tool_calls before executing\nconst audit = evaluate(toolCalls.map(toGuardCall), policy);\nif (audit.some(r => r.verdict === 'block')) throw new Error('blocked by MCP Guard');",
  slack:"# Alert on block/approve (your webhook URL, never commit it)\nimport json, urllib.request\ndef alert(audit, webhook_url):\n    bad=[r for r in audit[\"results\"] if r[\"verdict\"]!=\"allow\"]\n    if not bad: return\n    text=\"MCP Guard: \"+\", \".join(r[\"verdict\"]+\" \"+r[\"tool\"] for r in bad)\n    req=urllib.request.Request(webhook_url,data=json.dumps({\"text\":text}).encode(),headers={\"Content-Type\":\"application/json\"})\n    urllib.request.urlopen(req,timeout=5)",
  gha:"name: mcp-guard\non: [push, pull_request]\njobs:\n  tool-calls:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with: {python-version: '3.12'}\n      - run: python3 mcpguard.py tool-calls.json --policy policy.json --report",
- precommit:"repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n    rev: v1.2.0\n    hooks:\n      - id: mcp-guard\n        args: [--policy, policy.json]",
+ precommit:"repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n    rev: v1.4.0\n    hooks:\n      - id: mcp-guard\n        args: [--policy, policy.json]",
  vscode:"{\n  \"version\": \"2.0.0\",\n  \"tasks\": [{\n    \"label\": \"mcp-guard: check tool calls\",\n    \"type\": \"shell\",\n    \"command\": \"python3 mcpguard.py tool-calls.json --policy policy.json --report\",\n    \"problemMatcher\": []\n  }]\n}",
  ci:"# CI gate — exit 1 if any call is blocked\npython3 mcpguard.py tool-calls.json --report\npython3 mcpguard.py --sample injection-refund"};
 function showSnippet(k){$("snippet").textContent=SNIPPETS[k];} showSnippet("mcp");
@@ -581,7 +581,7 @@ $("inviteBtn").onclick=()=>{const name=$("inviteName").value.trim(),role=$("invi
  if(!name){$("inviteMsg").textContent="Add their name first - the file is addressed to them.";return;}
  const canMap={viewer:["audit"],operator:["audit","approve"],admin:["audit","approve","edit_policy","export"]};
  downloadText("mcp-guard-invite-"+name.toLowerCase().replace(/[^a-z0-9]+/g,"-")+".json",
-  JSON.stringify({kind:"mcp-guard-team-invite",version:"1.3.0",name,role,can:canMap[role],policy:policy(),
+  JSON.stringify({kind:"mcp-guard-team-invite",version:"1.4.0",name,role,can:canMap[role],policy:policy(),
    how:"Send this file to them yourself. They import it on the page or keep it next to policy.json. No account is created and nothing is sent by mcp-guard."},null,2),
   "application/json");
  $("inviteMsg").textContent="Invite file downloaded for "+name+" ("+role+"). Send it however you normally send files.";};
@@ -613,3 +613,97 @@ $("tourBtn").onclick=()=>showTour(0);
 renderUsage();renderAutofix();
 if("serviceWorker" in navigator&&location.protocol.startsWith("http")){
  navigator.serviceWorker.register("sw.js").catch(()=>{});}
+
+/* v1.4: playground, library search, history, compare, alerts, cron, feedback */
+function esc14(s){return String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+function runPlayground(){
+ const call={tool:$("pgTool").value.trim()||"unknown",args:{amount:+$("pgAmount").value||0},
+  cost_usd:+$("pgAmount").value||0,source:$("pgSource").value,scope:$("pgScope").value.trim()||undefined,
+  provenance:"playground - edited by hand"};
+ const r=evaluate([call],policy())[0];
+ const word={block:"Blocked. It never runs.",approve:"A human has to say yes first.",allow:"Allowed. That one gets through."}[r.verdict];
+ $("pgOut").innerHTML=`<div class="card ${r.verdict}"><b>${r.verdict.toUpperCase()}</b> <code>${esc14(r.tool)}</code> - ${word}<br>${esc14(r.reasons.join("; "))}</div>`;
+}
+["pgTool","pgAmount","pgSource","pgScope"].forEach(id=>{$(id).addEventListener("input",runPlayground);$(id).addEventListener("change",runPlayground);});
+runPlayground();
+$("libSearch").addEventListener("input",()=>{
+ const q=$("libSearch").value.trim().toLowerCase();let shown=0;
+ document.querySelectorAll("#marketplace .card").forEach((card,i)=>{
+  const m=MARKET[i];const hay=(m[0]+" "+m[1]+" "+m[2]+" "+m[3]).toLowerCase();
+  const hit=!q||q.split(/\s+/).every(w=>hay.includes(w));
+  card.hidden=!hit;if(hit)shown++;});
+ $("libEmpty").hidden=shown>0;});
+function auditHistory(){try{return JSON.parse(localStorage.getItem("mcpguard_history")||"[]");}catch(e){return[];}}
+function renderHistory(){
+ const h=auditHistory();
+ if(!h.length){$("histList").innerHTML='<p class="empty">No saved audits yet. Run one above, then save it - future you will want the comparison.</p>';return;}
+ $("histList").innerHTML="<table><tr><th>label</th><th>when</th><th>calls</th><th>block</th><th>approve</th><th>allow</th><th>risk</th><th></th></tr>"+
+  h.map((e,i)=>`<tr><td>${esc14(e.label)}</td><td>${esc14(String(e.when).slice(0,16).replace("T"," "))}</td><td>${e.total}</td><td>${e.stats.block}</td><td>${e.stats.approve}</td><td>${e.stats.allow}</td><td>${e.risk}/100</td><td><button data-hist-del="${i}">Delete</button></td></tr>`).join("")+"</table>";
+ document.querySelectorAll("[data-hist-del]").forEach(b=>b.onclick=()=>{
+  const list=auditHistory();list.splice(+b.dataset.histDel,1);
+  localStorage.setItem("mcpguard_history",JSON.stringify(list));renderHistory();});}
+$("histSave").onclick=()=>{
+ if(!lastAudit){$("histList").innerHTML='<p class="empty">Run an audit first, then save it here.</p>';return;}
+ const h=auditHistory();
+ h.unshift({label:$("histLabel").value.trim()||"audit",when:new Date().toISOString(),
+  total:lastAudit.results.length,stats:lastAudit.stats,risk:lastAudit.risk.score});
+ localStorage.setItem("mcpguard_history",JSON.stringify(h.slice(0,50)));renderHistory();};
+$("histClear").onclick=()=>{localStorage.removeItem("mcpguard_history");renderHistory();};
+renderHistory();
+function compareOptions(){
+ const saved=Object.keys(savedPolicies());
+ const opts=[["current","Current policy above"]].concat(saved.map(n=>["saved:"+n,"Saved: "+n]))
+  .concat(Object.keys(TEMPLATES).map(k=>["template:"+k,"Template: "+TEMPLATES[k].label]));
+ return opts.map(o=>`<option value="${esc14(o[0])}">${esc14(o[1])}</option>`).join("");}
+function refreshCompare(){const curA=$("cmpA").value,curB=$("cmpB").value;
+ $("cmpA").innerHTML=compareOptions();$("cmpB").innerHTML=compareOptions();
+ if(curA)$("cmpA").value=curA; if(curB)$("cmpB").value=curB;
+ if($("cmpB").options.length>1&&$("cmpA").value===$("cmpB").value)$("cmpB").selectedIndex=1;}
+function policyForChoice(v){
+ if(v==="current")return policy();
+ if(v.startsWith("saved:")){const s=savedPolicies()[v.slice(6)];return s?s.policy:policy();}
+ if(v.startsWith("template:")){const t=TEMPLATES[v.slice(9)];const p=policy();
+  p.max_cost_per_call_usd=t.capCall;p.max_cost_per_run_usd=t.capRun;p.max_calls_per_run=t.capRate;
+  p.allowed_scopes=t.scopes.split(",");Object.assign(p.tools,t.tools);return p;}
+ return policy();}
+$("cmpRun").onclick=()=>{
+ let calls;try{calls=parseInput($("input").value);}catch(e){$("cmpOut").innerHTML="<p class=\"empty\">The log above does not parse yet. Fix it or load a sample.</p>";return;}
+ const nameA=$("cmpA").selectedOptions[0].textContent,nameB=$("cmpB").selectedOptions[0].textContent;
+ const ra=evaluate(calls,policyForChoice($("cmpA").value)),rb=evaluate(calls,policyForChoice($("cmpB").value));
+ const changed=ra.filter((r,i)=>r.verdict!==rb[i].verdict).length;
+ $("cmpOut").innerHTML=`<p class="hint">${changed} of ${ra.length} calls change verdict. Those rows are shaded.</p>`+
+  `<table><tr><th>#</th><th>tool</th><th>${esc14(nameA)}</th><th>${esc14(nameB)}</th></tr>`+
+  ra.map((r,i)=>`<tr class="${r.verdict!==rb[i].verdict?"changed":""}"><td>${i}</td><td><code>${esc14(r.tool)}</code></td><td>${r.verdict}</td><td>${rb[i].verdict}</td></tr>`).join("")+"</table>";};
+refreshCompare();
+document.addEventListener("click",e=>{if(e.target.id==="savePolicy"||e.target.id==="deletePolicy")setTimeout(refreshCompare,0);});
+function alertText(){
+ if(!lastAudit)return null;
+ const bad=lastAudit.results.filter(r=>r.verdict!=="allow");
+ if(!bad.length)return "mcp-guard: all calls allowed";
+ return "mcp-guard: "+bad.length+" call(s) need a look\n"+
+  bad.map(r=>r.verdict.toUpperCase()+" "+r.tool+" - "+r.reasons.join("; ")).join("\n");}
+function alertPayload14(kind,text){return kind==="discord"?{content:text.slice(0,1900)}:{text};}
+$("alertPreviewBtn").onclick=()=>{
+ const text=alertText();
+ $("alertPreview").textContent=text?JSON.stringify(alertPayload14($("alertKind").value,text),null,2)
+  :"Run an audit first - the preview uses its blocked and approval calls.";};
+$("webhookTestBtn").onclick=async()=>{
+ const url=$("webhookUrl").value.trim(),kind=$("alertKind").value;
+ if(!/^https?:\/\//.test(url)){$("webhookMsg").textContent="Paste the webhook address first. It stays in this page.";return;}
+ $("webhookMsg").textContent="Sending one test message...";
+ try{
+  const res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify(alertPayload14(kind,"mcp-guard test message - if you can read this, alerts are wired up."))});
+  $("webhookMsg").textContent=res.ok?"Sent. Check the channel - then wire the real alert snippet above."
+   :"The address answered "+res.status+". Check the URL and try again.";
+ }catch(e){$("webhookMsg").textContent="Could not reach that address from the browser (often CORS). The CLI test does the same job: --webhook-test URL";}};
+function cronLine(){
+ const expr={"15m":"*/15 * * * *","1h":"0 * * * *","6h":"0 */6 * * *","1d":"0 9 * * *","1w":"0 9 * * 1"}[$("cronEvery").value];
+ return expr+" "+($("cronCmd").value.trim()||"python3 mcpguard.py tool-calls.json --report");}
+$("cronBtn").onclick=()=>{$("cronOut").textContent=cronLine()+"\n# paste into: crontab -e  (times are this machine's local time)";};
+$("cronCopy").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(cronLine());
+ $("cronOut").textContent=cronLine()+"\n# copied";};
+function feedbackLink(){
+ $("fbSend").href="mailto:amanvicky12345@gmail.com?subject="+encodeURIComponent($("fbSubject").value)
+  +"&body="+encodeURIComponent($("fbBody").value);}
+["fbSubject","fbBody"].forEach(id=>$(id).addEventListener("input",feedbackLink));feedbackLink();

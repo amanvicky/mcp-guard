@@ -59,7 +59,7 @@ class V13(unittest.TestCase):
         manifest=json.load(open(os.path.join(root,"manifest.webmanifest")))
         self.assertEqual(manifest["short_name"],"mcp-guard")
         sw=open(os.path.join(root,"sw.js")).read()
-        self.assertIn("mcp-guard-v1.3.0",sw); self.assertIn("index.html",sw)
+        self.assertIn("mcp-guard-v1.4.0",sw); self.assertIn("index.html",sw)
         html=open(os.path.join(root,"index.html")).read()
         for marker in ("manifest.webmanifest","tourBtn","sampleData","recommendBtn","autofix","exportNotion","inviteBtn","usageStats"):
             self.assertIn(marker,html)
@@ -67,6 +67,6 @@ class V13(unittest.TestCase):
         for marker in ("explainVerdict","recommendFromLog","recoverText","serviceWorker"):
             self.assertIn(marker,js)
     def test_version(self):
-        self.assertEqual(g.__version__,"1.3.0")
+        self.assertEqual(g.__version__,"1.4.0")
 if __name__=="__main__":
     unittest.main()

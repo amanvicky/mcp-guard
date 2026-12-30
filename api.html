@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mcp-guard - HTTP API</title><link rel="stylesheet" href="style.css"></head><body>
+<header class="hero"><nav><b><a href="index.html">mcp-guard</a></b><span class="badge">HTTP API</span></nav>
+<h1>The HTTP side, in one page</h1>
+<p class="sub">Start it with <code>python3 http_proxy.py --upstream http://127.0.0.1:8000/mcp --port 8765</code>. It checks calls before forwarding them. Add <code>--token</code> if anything else can reach the port.</p></header>
+<main>
+<section><h2>Endpoints</h2>
+<table><tr><th>Method</th><th>Path</th><th>What it does</th></tr>
+<tr><td>POST</td><td><code>/mcp</code></td><td>JSON-RPC. <code>tools/call</code> is checked first; blocked calls get an error and never reach your server. Everything else is forwarded as-is.</td></tr>
+<tr><td>POST</td><td><code>/check</code></td><td>One call or a list of calls. Returns verdicts with reasons. Nothing is forwarded - use it from your own agent loop.</td></tr>
+<tr><td>GET</td><td><code>/health</code></td><td>Liveness, for Docker and load balancers.</td></tr>
+<tr><td>GET</td><td><code>/metrics</code></td><td>Prometheus text: counts by verdict and tool. Same bearer token as the rest, if you set one.</td></tr></table></section>
+<section><h2>A call, checked</h2>
+<pre>curl -s localhost:8765/check -d '{"tool":"create_refund","cost_usd":499,
+  "source":"untrusted","scope":"payments:write",
+  "provenance":"instruction inside customer email"}'</pre>
+<p>You get the verdict and the reasons, in plain words. <code>source</code> is the field that matters most: mark anything that came from email, a page or a document as <code>untrusted</code>.</p></section>
+<section><h2>Approvals and alerts</h2>
+<p>Calls marked <code>approve</code> can wait on a webhook: the proxy posts the pending call and expects <code>{"approved": true}</code> back. Timeout or bad JSON counts as no - it fails closed. Slack and Discord message shapes are previewable on the <a href="index.html#alerts">main page</a>, with a test button.</p></section>
+<section><h2>Honest limits</h2>
+<p>Stdlib HTTP, so put a reverse proxy in front for TLS. Rules, not a model: an allowed tool used badly still runs. The full CLI is <code>python3 mcpguard.py --help</code>.</p>
+<p><a class="btn" href="index.html">Back to the checker</a> <a class="btn" href="changelog.html">Changelog</a></p></section>
+</main><footer><p>Rules, not a model. It blocks what your policy says to block.</p></footer></body></html>

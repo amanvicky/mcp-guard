@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 """mcp-guard - checks agent tool calls against a local policy.
 Runs locally. One-time premium licence, no subscription.
 """
@@ -1342,7 +1342,7 @@ def snippet(name):
                 "      - run: python3 mcpguard.py tool-calls.json --policy policy.json --report\n")
     if name == "pre-commit":
         return ("repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n"
-                "    rev: v1.3.0\n    hooks:\n      - id: mcp-guard\n"
+                "    rev: v1.4.0\n    hooks:\n      - id: mcp-guard\n"
                 "        args: [--policy, policy.json]\n")
     if name == "vscode":
         return json.dumps({"version": "2.0.0", "tasks": [
@@ -1554,6 +1554,87 @@ def recover_input(text):
         except Exception: pass
     raise ValueError("could not read that log, even after repairs. Check it is JSON, JSONL or CSV, and that the first line is a call.")
 
+# --- v1.4: playground, library search, history, compare, alerts, cron ---
+def playground_call(tool="create_refund", amount=499, source="untrusted",
+                    provenance="instruction inside customer email", scope="payments:write",
+                    to="outside@example.com", policy=None):
+    """One editable attack, checked. The page playground mirrors this."""
+    try: amount=float(amount)
+    except (TypeError,ValueError): raise ValueError("amount must be a number")
+    if not str(tool).strip(): raise ValueError("tool name is empty")
+    call={"tool":str(tool).strip(),"args":{"amount":amount,"to":to},"cost_usd":amount,
+          "source":str(source or "user").lower(),"scope":scope,"provenance":provenance}
+    out=evaluate([call],policy,premium=True); r=out["results"][0]
+    return {"call":call,"verdict":r["verdict"],"reasons":r["reasons"],
+            "plain":explain_verdict(r),
+            "try_next":"Change the source to user, or lower the amount under the cap, and watch the verdict move."}
+def search_policy_library(query="", tier=None):
+    q=str(query or "").strip().lower(); out=[]
+    for m in marketplace():
+        hay=(m["id"]+" "+m["label"]+" "+m["note"]+" "+m["tier"]).lower()
+        if q and not all(w in hay for w in q.split()): continue
+        if tier and m["tier"]!=tier: continue
+        out.append(dict(m))
+    return out
+def audit_history_entry(audit, label="", when=None):
+    st=audit.get("stats",{})
+    return {"label":label or "audit","when":when or datetime.now(timezone.utc).isoformat(),
+            "total":audit.get("total",len(audit.get("results",[]))),
+            "stats":{k:int(st.get(k,0)) for k in ("allow","approve","block")},
+            "risk":risk_score(audit) if audit.get("results") is not None else None}
+def compare_policies(calls, policy_a, policy_b, name_a="A", name_b="B"):
+    a=evaluate(calls,policy_a,premium=True); b=evaluate(calls,policy_b,premium=True)
+    rows=[]
+    for x,y in zip(a["results"],b["results"]):
+        rows.append({"index":x["index"],"tool":x["tool"],name_a:x["verdict"],name_b:y["verdict"],
+                     "changed":x["verdict"]!=y["verdict"]})
+    return {"names":[name_a,name_b],"rows":rows,
+            "changed":[r for r in rows if r["changed"]],
+            "stats":{name_a:a["stats"],name_b:b["stats"]},
+            "note":"Same log under both policies. Changed rows are where the choice matters."}
+def alert_payload(audit, kind="slack"):
+    bad=[r for r in audit.get("results",[]) if r["verdict"]!="allow"]
+    lines=[f"{r['verdict'].upper()} {r['tool']} - {'; '.join(r['reasons'])}" for r in bad]
+    head=f"mcp-guard: {len(bad)} call(s) need a look" if bad else "mcp-guard: all calls allowed"
+    text=head+("\n"+"\n".join(lines) if lines else "")
+    if kind=="slack": return {"text":text}
+    if kind=="discord": return {"content":text[:1900]}
+    if kind=="generic": return {"text":text,"blocked":audit.get("stats",{}).get("block",0),
+                                 "approve":audit.get("stats",{}).get("approve",0)}
+    raise ValueError("kind must be slack, discord or generic")
+def webhook_test(url, kind="slack", opener=None, timeout=5):
+    """Send one clearly-marked test message. Only runs when asked."""
+    if not str(url).startswith(("http://","https://")): raise ValueError("webhook URL must start http:// or https://")
+    payload=alert_payload({"results":[],"stats":{}},kind)
+    key="content" if kind=="discord" else "text"
+    payload[key]="mcp-guard test message - if you can read this, alerts are wired up."
+    req=urllib.request.Request(url,data=json.dumps(payload).encode(),
+        headers={"Content-Type":"application/json"},method="POST")
+    try:
+        with (opener or urllib.request.urlopen)(req,timeout=timeout) as resp:
+            return {"ok":200<=resp.status<300,"status":resp.status,"kind":kind}
+    except Exception as e:
+        return {"ok":False,"status":None,"kind":kind,"error":str(e)[:200]}
+def cron_schedule(every="1h", command="python3 mcpguard.py tool-calls.json --policy policy.json --report",
+                  minute=0, hour=9, weekday=1):
+    minute,hour,weekday=int(minute),int(hour),int(weekday)
+    if not (0<=minute<=59 and 0<=hour<=23 and 0<=weekday<=6): raise ValueError("minute 0-59, hour 0-23, weekday 0-6")
+    expr={"15m":f"*/15 * * * *","1h":f"{minute} * * * *","6h":f"{minute} */6 * * *",
+          "1d":f"{minute} {hour} * * *","1w":f"{minute} {hour} * * {weekday}"}.get(every)
+    if not expr: raise ValueError("every must be 15m, 1h, 6h, 1d or 1w")
+    return {"cron":f"{expr} {command}","expression":expr,"command":command,
+            "note":"Paste into crontab -e. Times are the machine's local time."}
+def feedback_mailto(subject="mcp-guard feedback", body="", to="amanvicky12345@gmail.com"):
+    from urllib.parse import quote
+    return f"mailto:{to}?subject={quote(str(subject))}&body={quote(str(body))}"
+def api_docs():
+    return {"version":__version__,"http":[
+        {"method":"POST","path":"/mcp","note":"JSON-RPC; tools/call checked before forwarding"},
+        {"method":"POST","path":"/check","note":"one call or a list; returns verdicts"},
+        {"method":"GET","path":"/health","note":"liveness"},
+        {"method":"GET","path":"/metrics","note":"Prometheus text; bearer token if set"}],
+        "cli":"python3 mcpguard.py --help","page":"api.html"}
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="mcpguard", description="Audit MCP/agent tool calls against a permission policy. Local only.")
     p.add_argument("file", nargs="?", help="JSON file: list of calls, or {calls:[], policy:{}}")
@@ -1641,8 +1722,31 @@ def main(argv=None):
     p.add_argument("--invite-role", choices=list(ROLES), default="operator")
     p.add_argument("--usage-stats", action="store_true", help="local usage counts for this run")
     p.add_argument("--recover", action="store_true", help="try to repair a broken log file instead of failing")
+    p.add_argument("--playground", action="store_true", help="check one editable attack call and exit")
+    p.add_argument("--pg-tool", default="create_refund"); p.add_argument("--pg-amount", type=float, default=499)
+    p.add_argument("--pg-source", default="untrusted"); p.add_argument("--pg-scope", default="payments:write")
+    p.add_argument("--library-search", metavar="WORDS", help="search policy templates and exit")
+    p.add_argument("--compare-policy", metavar="FILE", help="second policy; compare side by side on this log")
+    p.add_argument("--alert-preview", choices=["slack","discord","generic"], help="print alert payload for this audit")
+    p.add_argument("--webhook-test", metavar="URL", help="send one test alert to this webhook (only when you ask)")
+    p.add_argument("--webhook-kind", choices=["slack","discord","generic"], default="slack")
+    p.add_argument("--cron", nargs="?", const="1h", choices=["15m","1h","6h","1d","1w"], help="print a cron line")
+    p.add_argument("--cron-command", default="python3 mcpguard.py tool-calls.json --policy policy.json --report")
+    p.add_argument("--api-docs", action="store_true", help="print HTTP API summary and exit")
+    p.add_argument("--feedback-link", action="store_true", help="print a mailto feedback link and exit")
     a = p.parse_args(argv)
     if a.tour: print(json.dumps(guided_tour(), indent=2)); return 0
+    if a.playground:
+        pol=json.load(open(a.policy)) if a.policy else None
+        print(json.dumps(playground_call(a.pg_tool,a.pg_amount,a.pg_source,scope=a.pg_scope,policy=pol),indent=2)); return 0
+    if a.library_search is not None: print(json.dumps(search_policy_library(a.library_search),indent=2)); return 0
+    if a.cron: print(json.dumps(cron_schedule(a.cron,a.cron_command),indent=2)); return 0
+    if a.api_docs: print(json.dumps(api_docs(),indent=2)); return 0
+    if a.feedback_link: print(feedback_mailto()); return 0
+    if a.webhook_test:
+        try: print(json.dumps(webhook_test(a.webhook_test,a.webhook_kind),indent=2))
+        except ValueError as e: print(str(e),file=sys.stderr); return 2
+        return 0
     if a.sample_data is not None:
         try: print(json.dumps(sample_data(a.sample_data or None), indent=2))
         except ValueError as e: print(str(e), file=sys.stderr); return 2
@@ -1781,6 +1885,10 @@ def main(argv=None):
         p.print_help(); return 1
     try:
         out = evaluate(calls, policy, premium=premium)
+        if a.compare_policy:
+            other=resolve_policy(json.load(open(a.compare_policy)),a.env) if False else json.load(open(a.compare_policy))
+            print(json.dumps(compare_policies(calls,policy,other,"current","other"),indent=2)); return 0
+        if a.alert_preview: print(json.dumps(alert_payload(out,a.alert_preview),indent=2)); return 0
         if a.recommend_policy: print(json.dumps(recommend_policy(calls), indent=2)); return 0
         if a.autofix: print(json.dumps(autofix_suggestions(out), indent=2)); return 1 if out["stats"]["block"] else 0
         if a.explain:

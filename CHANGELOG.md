@@ -1,5 +1,14 @@
 # Changelog
 
+
+## v1.4.0
+- Playground on the page: edit one attack, verdict updates as you type (--playground)
+- Policy library search (--library-search), saved audit history in the browser
+- Compare two policies side by side on the same log (--compare-policy)
+- Slack / Discord / generic alert preview and a webhook test button (--alert-preview, --webhook-test)
+- Cron line generator (--cron), print stylesheet for PDF reports
+- API page (api.html, --api-docs), changelog page, feedback by mail (--feedback-link)
+
 ## v1.3.0
 - Guided first-run tour on the page, sample data sets shaped like real logs
 - Policy recommender from a log, with notes; apply is a separate click

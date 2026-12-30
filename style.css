@@ -79,3 +79,17 @@ body.dark #tourBox{background:#222}
 body.dark .plain-why{color:#ccc}
 .fix{border-left:4px solid #2050a0;background:#fff;padding:9px 12px;margin:7px 0}
 body.dark .fix{background:#222}
+
+/* v1.4: playground verdict, history, compare, print */
+#pgOut .card{font-size:17px}
+#histList table,#cmpOut table{max-width:760px}
+tr.changed td{background:#fdf3e3}
+body.dark tr.changed td{background:#3a2f1a}
+@media print{
+ body{background:#fff;color:#000;font-size:12pt}
+ .hero,footer,#playground,#gallery,#checklist,#settings,#alerts,#feedback,#history,#compare,button,.row,.tabs{display:none!important}
+ section{border:none;padding:8px 0} main{max-width:none;padding:0}
+ .card,.stat,.risk{border:1px solid #999;break-inside:avoid}
+ a{color:#000;text-decoration:none}
+ @page{margin:16mm}
+}
