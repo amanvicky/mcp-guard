@@ -19,18 +19,24 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mcpguard import (evaluate, DEFAULT_POLICY, load_config, chain_entries,
-                      Metrics, RateLimiter, route_upstream, load_plugins, apply_plugins)
+                      Metrics, RateLimiter, route_upstream, load_plugins, apply_plugins,
+                      resolve_policy, request_approval_webhook)
 from proxy import call_from_params, wait_for_approval
 
 
 class Guard:
     def __init__(self, upstream, policy=None, audit_path="audit.jsonl",
                  approvals_path="approvals.txt", approve_timeout=120, premium=True,
-                 routes=None, rate_limit=None, plugins=None):
+                 routes=None, rate_limit=None, plugins=None, dry_run=False,
+                 shadow_policy=None, approval_webhook=None, env=None):
         self.routes, self.plugins = routes or [], plugins or []
         self.metrics = Metrics()
         self.limiter = RateLimiter(rate_limit, 60) if rate_limit else None
-        self.upstream, self.policy = upstream, {**DEFAULT_POLICY, **(policy or {})}
+        self.upstream = upstream
+        self.policy = {**DEFAULT_POLICY, **resolve_policy(policy, env)}
+        self.dry_run, self.approval_webhook = dry_run, approval_webhook
+        self.shadow_policy = ({**DEFAULT_POLICY, **resolve_policy(shadow_policy, env)}
+                              if shadow_policy else None)
         self.audit_path, self.approvals_path = audit_path, approvals_path
         self.approve_timeout, self.premium = approve_timeout, premium
         self.history = []
@@ -73,7 +79,24 @@ class Guard:
             return None
         result = self.check(msg.get("params") or {})
         verdict = result["verdict"]
-        if verdict == "approve":
+        if self.shadow_policy:
+            shadow = evaluate(self.history, self.shadow_policy,
+                              premium=self.premium)["results"][-1]
+            result = {**result, "shadow_verdict": shadow["verdict"]}
+            self.metrics.inc("mcpguard_shadow_calls", {"verdict": shadow["verdict"]})
+        if self.dry_run:
+            self.log({**result, "final_verdict": "allow", "mode": "dry-run",
+                      "would_verdict": verdict, "request_id": msg.get("id"),
+                      "transport": "http", "ts": time.strftime("%Y-%m-%dT%H:%M:%S")})
+            return None
+        if verdict == "approve" and self.approval_webhook:
+            ans = request_approval_webhook(self.approval_webhook,
+                                           {**result, "request_id": msg.get("id")},
+                                           timeout=self.approve_timeout)
+            verdict = "allow" if ans["approved"] else "block"
+            result = {**result, "decision": "approved via webhook" if ans["approved"]
+                      else "rejected via webhook"}
+        elif verdict == "approve":
             ok = wait_for_approval(self.approvals_path, msg.get("id"), self.approve_timeout)
             verdict = "allow" if ok else "block"
             result = {**result, "decision": "approved" if ok else "rejected/timeout"}
@@ -149,9 +172,12 @@ def make_handler(guard, auth_token=None):
 
 def serve(upstream, host="127.0.0.1", port=8765, policy=None, audit_path="audit.jsonl",
           approvals_path="approvals.txt", approve_timeout=120, auth_token=None,
-          routes=None, rate_limit=None, plugins=None):
+          routes=None, rate_limit=None, plugins=None, dry_run=False,
+          shadow_policy=None, approval_webhook=None, env=None):
     guard = Guard(upstream, policy, audit_path, approvals_path, approve_timeout,
-                  routes=routes, rate_limit=rate_limit, plugins=plugins)
+                  routes=routes, rate_limit=rate_limit, plugins=plugins,
+                  dry_run=dry_run, shadow_policy=shadow_policy,
+                  approval_webhook=approval_webhook, env=env)
     return ThreadingHTTPServer((host, port), make_handler(guard, auth_token))
 
 
@@ -166,6 +192,10 @@ def main(argv=None):
     p.add_argument("--routes", help="JSON file: [{match: tool glob or server, upstream: url}]")
     p.add_argument("--rate-limit", type=int, help="max requests per minute per IP/user")
     p.add_argument("--plugins", help="folder of custom rule plugins")
+    p.add_argument("--env", choices=["dev", "stage", "prod"], help="environment policy")
+    p.add_argument("--dry-run", action="store_true", help="log would-block, forward everything")
+    p.add_argument("--shadow-policy", help="candidate policy to score in shadow mode")
+    p.add_argument("--approval-webhook", help="POST approvals here instead of the file")
     a = p.parse_args(argv)
     cfg = load_config(a.config)
     upstream = a.upstream or cfg.get("upstream")
@@ -177,7 +207,11 @@ def main(argv=None):
                 a.auth_token or cfg.get("auth_token"),
                 routes=json.load(open(a.routes)) if a.routes else cfg.get("routes"),
                 rate_limit=a.rate_limit or cfg.get("rate_limit"),
-                plugins=load_plugins(a.plugins) if a.plugins else [])
+                plugins=load_plugins(a.plugins) if a.plugins else [],
+                dry_run=a.dry_run,
+                shadow_policy=json.load(open(a.shadow_policy)) if a.shadow_policy else None,
+                approval_webhook=a.approval_webhook or cfg.get("approval_webhook"),
+                env=a.env or cfg.get("env"))
     print(f"mcp-guard http proxy on http://{a.host}:{srv.server_address[1]}/mcp -> {upstream}")
     try:
         srv.serve_forever()

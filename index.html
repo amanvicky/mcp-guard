@@ -3,44 +3,27 @@
 <body>
 <a class="skip" href="#audit">Skip to the audit tool</a>
 <header class="hero"><nav><b>mcp-guard</b><span id="tier" class="badge">free tier</span></nav>
-<h1>Check the tool call before your agent runs it.</h1>
-<p class="sub">Agents read email and web pages, then act on what they find. This sits in between: each proposed call gets allow / approve / block from rules you set, with the reason next to it. Runs locally, logs stay here.</p>
-<div class="row"><button id="demo" class="primary big">Run the refund sample</button><a class="btn" href="#audit">Paste my own log</a><a class="btn" href="#upgrade">Premium</a></div>
-<p class="trust">Free up to 100 calls per audit. Premium is one-time. No account, nothing uploaded.</p>
+<h1>Your agent read an email. Now it wants to send a refund.</h1>
+<p class="sub">That is the moment this tool is for. Each tool call your agent proposes gets allow / approve / block from rules you set, before it runs, with the reason written next to it. One blocked refund or customer export pays for the bother of setting it up.</p>
+<div class="row"><button id="demo" class="primary big">See a bad refund get blocked</button><a class="btn" href="#audit">Check my own log instead</a></div>
+<p class="trust">Takes about 30 seconds. Free up to 100 calls per audit, no account, nothing uploaded - this page runs on your machine. Premium is one-time if you later want the limits gone.</p>
+<p class="relief">After the sample: paste a real log, keep the default rules or tighten them, and look at the approval queue. Those are the calls a person should see.</p>
 <ul class="plain"><li>Destructive calls from untrusted content get blocked (refund, export, delete, transfer).</li><li>Spend caps per call and per run, plus a call-rate cap for loops.</li><li>Every verdict keeps its provenance; secrets in args are redacted in the log.</li></ul></header>
 <main id="main">
-<section><h2>How people use it</h2><p>Run a sample first so you can see a block happen. Then paste a real log, adjust the caps, and check the approval queue - those are the calls a person should look at.</p></section>
+<section class="proof"><h2>What you can check yourself</h2>
+<p>No user counts or logos here - this is a small tool, not a platform. What exists: the code is in the repo to read, 74 tests in <code>tests/</code> (including fuzz tests with junk input), and a hand-written attack set in <code>bench.py</code>. That bench is a sanity check by the same person who wrote the rules, so treat the numbers that way.</p>
+<ol class="steps"><li><b>See it block something</b> - the refund sample above.</li><li><b>Check your own log</b> - paste or import it below.</li><li><b>Set the rules</b> - defaults are sensible; prod can be stricter.</li><li><b>Wire it in</b> - proxy in front of your server, or the CLI in CI.</li></ol></section>
 
-<section id="settings"><h2>Settings</h2>
-<div class="grid">
-<label>Theme <select id="optTheme"><option>system</option><option>light</option><option>dark</option></select></label>
-<label>Density <select id="optDensity"><option>comfortable</option><option>compact</option></select></label>
-<label>Default policy on load <select id="optDefaultPolicy"><option value="last">last used</option><option value="builtin">built-in</option></select></label>
-<label>Redaction level <select id="optRedaction"><option value="pii">secrets + personal data</option><option value="secrets">secrets only</option><option value="off">off</option></select></label>
-<label>Export format <select id="optExport"><option>json</option><option>jsonl</option><option>csv</option><option value="cef">CEF for SIEM (premium)</option></select></label>
-<label>Report language <select id="optLang"><option value="en">English</option><option value="hi">Hindi</option><option value="es">Spanish</option></select></label>
-<label>Approval expiry (minutes) <input id="optTtl" type="number" value="15" min="1"></label>
-<label>Budget / user / day <input id="budgetUser" type="number" placeholder="no cap"></label>
-<label>Budget / tool / day <input id="budgetTool" type="number" placeholder="no cap"></label>
-<label>Budget / day <input id="budgetDay" type="number" placeholder="no cap"></label>
-</div>
-<div class="row"><input id="profileName" placeholder="Option profile name (premium)" style="flex:2">
-<button id="saveProfile">Save profile</button><select id="profiles" style="flex:2"></select>
-<button id="loadProfile">Load profile</button></div>
-<div class="row"><button id="exportProfiles">Export profiles</button>
-<label style="flex:2">Import profiles <input type="file" id="importProfiles" accept=".json"></label>
-<button id="backupBtn">Download backup</button>
-<label style="flex:2">Restore backup <input type="file" id="restoreFile" accept=".json"></label></div>
-<div class="row"><label style="flex:2">Alert rules, one per line (e.g. block&gt;=3)
-<textarea id="alertRules" rows="2" placeholder="block&gt;=3"></textarea></label></div>
-<p class="hint" id="settingsMsg">Settings save in this browser only.</p></section>
 
 <section id="audit"><h2>1. Tool calls</h2>
 <div class="row" id="samples"></div>
 <textarea id="input" rows="11" spellcheck="false" aria-label="Tool calls JSON"></textarea>
 <label>Import log file — JSON, JSONL, CSV, OpenAI / LangChain traces <input type="file" id="file" accept=".json,.jsonl,.csv,.txt"></label><p class="hint">Formats auto-detected. Add <code>"session"</code> per call to group runs. Shortcuts: <kbd>Ctrl/⌘+Enter</kbd> run · <kbd>/</kbd> search · <kbd>d</kbd> demo · <kbd>?</kbd> help</p><p id="shortcutHelp" class="hint" hidden>Ctrl/⌘+Enter run audit · / focus search · d live demo · a approval queue · ? toggle this help</p></section>
 
-<section><h2>2. Policy <small>templates are premium</small></h2>
+<section><h2>2. Policy <small>defaults first, templates are premium</small></h2>
+<p class="hint">Start with the defaults. Change one thing at a time and watch the verdicts move - that is faster than reading docs.</p>
+<div class="grid"><label>Environment <select id="optEnv"><option value="dev">dev - ask on unknown tools</option><option value="stage">stage - same, stricter untrusted rule</option><option value="prod">prod - block unknown tools</option></select></label>
+<label><input type="checkbox" id="dryRun" style="width:auto"> Dry run - show would-block / would-ask, change nothing</label></div>
 <div class="row" id="templates"></div><div id="tools"></div>
 <div class="grid"><label>Max spend / call <input id="capCall" type="number" value="5" step="0.5"></label>
 <label>Max spend / run <input id="capRun" type="number" value="25"></label>
@@ -66,12 +49,39 @@
 <select id="sortBy" style="flex:1"><option value="index">Sort: order</option><option value="cost">Sort: cost</option><option value="tool">Sort: tool</option><option value="risk">Sort: risk</option></select>
 <select id="groupBy" style="flex:1"><option value="none">Group: none</option><option>session</option><option>user</option><option>tool</option><option>verdict</option></select>
 <label style="flex:1"><input type="checkbox" id="showQuiet" checked style="width:auto"> Show quiet tools</label></div>
-<div id="anomalies"></div><div id="sessions"></div><div id="results"></div>
+<div id="anomalies"></div><div id="sessions"></div><div id="riskBy"></div><div id="results"></div>
 <div class="row"><button id="exportSummary">Export summary report (free)</button><button id="printReport">Print report / save PDF</button>
-<button id="exportAudit">Export full report + audit log (premium)</button></div></section>
+<button id="exportAudit">Export full report + audit log (premium)</button>
+<button id="incidentBtn">Incident bundle (premium)</button></div>
+<p class="cta-line">Happy with what it caught? <a href="#install">Install it</a> so it runs before the call, not after. Hitting the free limit or want the full report? <a href="#upgrade">Premium is one-time</a>.</p></section>
 
 <section id="approvals"><h2>4. Approval queue</h2><p class="hint">Calls needing a human. Approve or reject — decisions end up in the audit export.</p><div class="row"><button id="bulkApprove">Approve all (premium)</button><button id="bulkReject">Reject all (premium)</button></div>
 <div id="queue"><p>Run an audit first.</p></div><p id="queueMsg" class="hint"></p></section>
+
+
+<section id="settings"><details><summary><h2 class="inline">Settings</h2> <span class="hint">defaults are fine for most people - open this only if you need to change something</span></summary>
+<div class="grid">
+<label>Theme <select id="optTheme"><option>system</option><option>light</option><option>dark</option></select></label>
+<label>Density <select id="optDensity"><option>comfortable</option><option>compact</option></select></label>
+<label>Default policy on load <select id="optDefaultPolicy"><option value="last">last used</option><option value="builtin">built-in</option></select></label>
+<label>Redaction level <select id="optRedaction"><option value="pii">secrets + personal data</option><option value="secrets">secrets only</option><option value="off">off</option></select></label>
+<label>Export format <select id="optExport"><option>json</option><option>jsonl</option><option>csv</option><option value="cef">CEF for SIEM (premium)</option></select></label>
+<label>Report language <select id="optLang"><option value="en">English</option><option value="hi">Hindi</option><option value="es">Spanish</option></select></label>
+<label>Approval expiry (minutes) <input id="optTtl" type="number" value="15" min="1"></label>
+<label>Budget / user / day <input id="budgetUser" type="number" placeholder="no cap"></label>
+<label>Budget / tool / day <input id="budgetTool" type="number" placeholder="no cap"></label>
+<label>Budget / day <input id="budgetDay" type="number" placeholder="no cap"></label>
+</div>
+<div class="row"><input id="profileName" placeholder="Option profile name (premium)" style="flex:2">
+<button id="saveProfile">Save profile</button><select id="profiles" style="flex:2"></select>
+<button id="loadProfile">Load profile</button></div>
+<div class="row"><button id="exportProfiles">Export profiles</button>
+<label style="flex:2">Import profiles <input type="file" id="importProfiles" accept=".json"></label>
+<button id="backupBtn">Download backup</button>
+<label style="flex:2">Restore backup <input type="file" id="restoreFile" accept=".json"></label></div>
+<div class="row"><label style="flex:2">Alert rules, one per line (e.g. block&gt;=3)
+<textarea id="alertRules" rows="2" placeholder="block&gt;=3"></textarea></label></div>
+<p class="hint" id="settingsMsg">Settings save in this browser only.</p></details></section>
 
 <section><h2>Compliance mapping (premium)</h2><p>SOC 2 (CC6.1, CC6.6, CC7.2, CC8.1) and HIPAA (164.312) control mapping with evidence notes, in the premium full report. It's a mapping aid for reviewers, not a certification.</p><button id="complianceBtn">Preview compliance mapping (premium)</button><div id="compliance"></div></section>
 
@@ -88,6 +98,7 @@
 <p>If your agent only searches and reads, you probably don't need it. If it can send, refund, export or delete, you might.</p></section>
 
 <section id="upgrade"><h2>Premium</h2>
+<p>Free is the whole checker with a 100-call limit per audit - enough to see if it catches anything in your logs. Premium removes that limit and adds the reporting and team bits. Same tool, no subscription, pay once and the key is yours.</p>
 <table><tr><th></th><th>Free</th><th>Premium</th></tr>
 <tr><td>Audits</td><td>100 calls / audit</td><td><b>Unlimited</b></td></tr>
 <tr><td>Policy engine + attack samples + dashboard</td><td>yes</td><td>yes</td></tr>
@@ -99,11 +110,14 @@
 <tr><td>Policy builder, saved policies, anomaly detection</td><td>yes</td><td>yes</td></tr>
 <tr><td>SOC 2 / HIPAA compliance mapping in report</td><td>—</td><td>yes</td></tr>
 <tr><td>SIEM export (CEF), bulk approvals, option profiles</td><td>—</td><td>yes</td></tr>
-<tr><td>Settings, per-tool options, filter/sort/group, budgets</td><td>yes</td><td>yes</td></tr></table>
+<tr><td>Settings, per-tool options, filter/sort/group, budgets</td><td>yes</td><td>yes</td></tr>
+<tr><td>Environment policies (dev / stage / prod), dry run, shadow checks</td><td>yes</td><td>yes</td></tr>
+<tr><td>Incident bundle (audit + report + policy + timeline)</td><td>—</td><td>yes</td></tr>
+<tr><td>Signed policy bundles, approval webhook</td><td>yes</td><td>yes</td></tr></table>
 <p>One-time payment, no subscription. Paste the key here, or pass it to the CLI with --licence.</p>
 <label>Licence key <input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"></label><button id="activate" class="primary">Activate premium</button><p id="licenceMsg"></p></section>
 
-<section><h2>Install</h2>
+<section id="install"><h2>Install</h2>
 <p>One command, then <code>mcp-guard --init</code> writes your first policy.</p>
 <pre># macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/amanvicky/mcp-guard/main/install.sh | sh
@@ -120,5 +134,6 @@ docker compose up</pre>
 <details><summary>How do I gate calls inline?</summary><p>Run the CLI in your agent loop or CI: exit code 1 when any call is blocked, so a bad run fails the build.</p></details>
 <details><summary>What format are logs?</summary><p>JSON, JSONL or CSV; OpenAI tool_calls and LangChain traces auto-detected. Fields: tool, args, cost, source (user/agent/untrusted), scope, provenance, session.</p></details>
 </section>
-</main><footer>Rules, not a model. It blocks what your policy says to block.</footer>
+</main><footer><p>Rules, not a model. It blocks what your policy says to block.</p>
+<p><button id="demo2" class="primary">Run the refund sample again</button> <a class="btn" href="#install">Install</a> <a class="btn" href="#upgrade">Premium, one-time</a></p></footer>
 <script src="app.js"></script></body></html>

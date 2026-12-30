@@ -1,0 +1,11 @@
+{
+  "tools": {"search": "allow", "read_file": "allow", "send_email": "approve",
+            "create_refund": "approve", "export_customers": "block"},
+  "max_cost_per_call_usd": 5,
+  "environments": {
+    "dev":  {"max_cost_per_call_usd": 50, "max_calls_per_run": 500},
+    "stage": {"max_cost_per_call_usd": 5},
+    "prod": {"tools": {"send_email": "approve", "create_refund": "block"},
+             "max_cost_per_call_usd": 1, "max_cost_per_run_usd": 10}
+  }
+}

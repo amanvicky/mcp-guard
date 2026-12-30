@@ -54,8 +54,8 @@ scheduled policy tests (`--schedule-tests`), and plain SVG charts
 
 ## Free / premium
 
-Free: audits up to 100 calls, policy builder, approval queue, samples, attack library, settings and per-tool options, summary report, CLI, both proxies.
-Premium (one-time, no subscription): unlimited audits, template policies (finance, support inbox, CRM, devops), full report with SOC 2 / HIPAA mapping notes, policy/audit/SIEM export, team roles, bulk approvals, saved option profiles.
+Free: audits up to 100 calls, policy builder, approval queue, samples, attack library, settings and per-tool options, summary report, CLI, both proxies, environment policies, dry run, shadow checks, signed bundles, approval webhook, doctor.
+Premium (one-time, no subscription): unlimited audits, template policies (finance, support inbox, CRM, devops), full report with SOC 2 / HIPAA mapping notes, policy/audit/SIEM export, incident bundle, team roles, bulk approvals, saved option profiles.
 
 Paste the licence key in the page, or pass `--licence` to the CLI.
 
@@ -69,3 +69,8 @@ This is a set of rules, not a model. If your policy allows `send_email`, it won'
     python3 bench.py
 
 Bench is hand-written cases - a sanity check, not a result. See BENCHMARK.md.
+Fuzz tests feed it junk input on purpose; a crash there is a bug.
+
+v1.1 bits are written up in docs/v1.1.md: dev/stage/prod policies,
+signed bundles, approval webhook, dry run, shadow mode, incident
+bundle, tool discovery, --doctor, --perf.

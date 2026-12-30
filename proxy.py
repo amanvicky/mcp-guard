@@ -23,7 +23,8 @@ in the params. Wire that up where your agent reads email/web content.
 import argparse, json, os, subprocess, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcpguard import evaluate, DEFAULT_POLICY, load_config, _entry_hash
+from mcpguard import (evaluate, DEFAULT_POLICY, load_config, _entry_hash,
+                      resolve_policy, request_approval_webhook, discover_tools)
 
 
 def call_from_params(params):
@@ -55,8 +56,15 @@ def wait_for_approval(path, req_id, timeout):
 
 class Proxy:
     def __init__(self, server_cmd, policy=None, audit_path="audit.jsonl",
-                 approvals_path="approvals.txt", approve_timeout=120, premium=True):
-        self.policy = {**DEFAULT_POLICY, **(policy or {})}
+                 approvals_path="approvals.txt", approve_timeout=120, premium=True,
+                 dry_run=False, shadow_policy=None, approval_webhook=None,
+                 discover_out=None, env=None):
+        self.policy = {**DEFAULT_POLICY, **resolve_policy(policy, env)}
+        self.dry_run, self.approval_webhook = dry_run, approval_webhook
+        self.shadow_policy = ({**DEFAULT_POLICY, **resolve_policy(shadow_policy, env)}
+                              if shadow_policy else None)
+        self.shadow_counts = {"allow": 0, "approve": 0, "block": 0}
+        self.discover_out = discover_out
         self.audit_path, self.approvals_path = audit_path, approvals_path
         self.approve_timeout, self.premium = approve_timeout, premium
         self.proc = subprocess.Popen(server_cmd, stdin=subprocess.PIPE,
@@ -96,7 +104,24 @@ class Proxy:
             return line
         result = self.check(msg.get("params") or {})
         verdict = result["verdict"]
-        if verdict == "approve":
+        if self.shadow_policy:
+            shadow = evaluate(self.history, self.shadow_policy,
+                              premium=self.premium)["results"][-1]
+            result = {**result, "shadow_verdict": shadow["verdict"]}
+            self.shadow_counts[shadow["verdict"]] += 1
+        if self.dry_run:
+            self.log({**result, "final_verdict": "allow", "mode": "dry-run",
+                      "would_verdict": verdict, "request_id": msg.get("id"),
+                      "ts": time.strftime("%Y-%m-%dT%H:%M:%S")})
+            return line
+        if verdict == "approve" and self.approval_webhook:
+            ans = request_approval_webhook(self.approval_webhook,
+                                           {**result, "request_id": msg.get("id")},
+                                           timeout=self.approve_timeout)
+            verdict = "allow" if ans["approved"] else "block"
+            result = {**result, "decision": "approved via webhook" if ans["approved"]
+                      else "rejected via webhook"}
+        elif verdict == "approve":
             ok = wait_for_approval(self.approvals_path, msg.get("id"), self.approve_timeout)
             verdict = "allow" if ok else "block"
             result = {**result, "decision": "approved" if ok else "rejected/timeout"}
@@ -113,6 +138,14 @@ class Proxy:
     def run(self):
         def pump_server():
             for line in self.proc.stdout:
+                if self.discover_out:
+                    try:
+                        msg = json.loads(line)
+                        if (msg.get("result") or {}).get("tools"):
+                            with open(self.discover_out, "w") as f:
+                                json.dump(discover_tools(msg)["policy"], f, indent=2)
+                    except (ValueError, AttributeError):
+                        pass
                 sys.stdout.write(line); sys.stdout.flush()
         t = threading.Thread(target=pump_server, daemon=True); t.start()
         for line in sys.stdin:
@@ -131,6 +164,11 @@ def main(argv=None):
     p.add_argument("--audit", default="audit.jsonl")
     p.add_argument("--approvals", default="approvals.txt")
     p.add_argument("--approve-timeout", type=float, default=120)
+    p.add_argument("--env", choices=["dev", "stage", "prod"], help="environment policy")
+    p.add_argument("--dry-run", action="store_true", help="log would-block, forward everything")
+    p.add_argument("--shadow-policy", help="candidate policy to score in shadow mode")
+    p.add_argument("--approval-webhook", help="POST approvals here instead of the file")
+    p.add_argument("--discover-tools-out", help="write a starter policy when tools/list comes back")
     p.add_argument("server", nargs=argparse.REMAINDER, help="-- command to run the real MCP server")
     a = p.parse_args(argv)
     cmd = a.server[1:] if a.server[:1] == ["--"] else a.server
@@ -138,8 +176,12 @@ def main(argv=None):
         p.print_help(); return 1
     cfg = load_config(a.config)
     policy = json.load(open(a.policy or cfg["policy"])) if (a.policy or cfg.get("policy")) else None
+    shadow = json.load(open(a.shadow_policy)) if a.shadow_policy else None
     return Proxy(cmd, policy, cfg.get("audit", a.audit), cfg.get("approvals", a.approvals),
-                 float(cfg.get("approve_timeout", a.approve_timeout))).run()
+                 float(cfg.get("approve_timeout", a.approve_timeout)),
+                 dry_run=a.dry_run, shadow_policy=shadow,
+                 approval_webhook=a.approval_webhook or cfg.get("approval_webhook"),
+                 discover_out=a.discover_tools_out, env=a.env or cfg.get("env")).run()
 
 
 if __name__ == "__main__":

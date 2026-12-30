@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 """mcp-guard - checks agent tool calls against a local policy.
 Runs locally. One-time premium licence, no subscription.
 """
@@ -199,7 +199,7 @@ def risk_score(audit):
 def report(audit,premium=False):
     r=risk_score(audit)
     base={"risk":r,"stats":audit["stats"],"spend_usd":audit["spend_usd"],"summary":f"{r['blocked']} blocked, {r['needs_approval']} need approval, {r['allowed']} allowed of {r['total']} calls. Risk {r['score']}/100 ({r['level']})."}
-    base.update({"anomalies":audit.get("anomalies",[]),"sessions":audit.get("sessions",[])})
+    base.update({"anomalies":audit.get("anomalies",[]),"sessions":audit.get("sessions",[]),"risk_by_user":entity_risk(audit,"user"),"risk_by_session":entity_risk(audit,"session")})
     if premium: base.update({"results":audit["results"],"policy":audit["policy"],"full":True,"compliance":compliance_mapping(audit)})
     else: base["full"]=False
     return base
@@ -916,6 +916,277 @@ def first_run_wizard(dest=".", answers=None, ask=input):
             "next":"python3 mcpguard.py --sample injection-refund"}
 
 
+# --- v1.1: signed bundles, env policies, dry/shadow, incidents, doctor ---
+import hmac as _hmac
+
+ENVIRONMENTS = ("dev", "stage", "prod")
+# Built-in leanings per environment. A policy file can override any of
+# this under "environments": {"prod": {...}, "dev": {...}}.
+ENV_DEFAULTS = {
+    "dev":   {"default_action": "approve"},
+    "stage": {"default_action": "approve", "block_untrusted_destructive": True},
+    "prod":  {"default_action": "block", "block_untrusted_destructive": True,
+              "redact_secrets": True},
+}
+
+def resolve_policy(policy, env=None):
+    """Merge base policy + environment section. env: dev|stage|prod.
+    Unknown env is an error, not a silent fall-through - a typo like
+    'production' quietly running dev rules is how accidents happen."""
+    policy = deepcopy(policy or {})
+    envs = policy.pop("environments", None) or {}
+    if env is None:
+        env = policy.pop("environment", None)
+    else:
+        policy.pop("environment", None)
+    if env is None:
+        return policy
+    env = str(env).lower()
+    if env not in ENVIRONMENTS:
+        raise ValueError(f"unknown environment {env!r} (use dev, stage or prod)")
+    merged = {**policy, **deepcopy(ENV_DEFAULTS[env])}
+    over = envs.get(env) or {}
+    merged.update({k: v for k, v in over.items() if k != "tools"})
+    tools = {**(policy.get("tools") or {}), **(over.get("tools") or {})}
+    if tools: merged["tools"] = tools
+    merged["environment"] = env
+    return merged
+
+def _bundle_key(key=None):
+    key = key or os.environ.get("MCPGUARD_BUNDLE_KEY")
+    if not key:
+        raise ValueError("no signing key: pass --bundle-key or set MCPGUARD_BUNDLE_KEY")
+    return key.encode() if isinstance(key, str) else key
+
+def sign_policy_bundle(policy, key=None, signer="", env=None):
+    """Policy + HMAC-SHA256 signature, so a policy file passed around a
+    team can be checked for edits. This is a shared-secret signature,
+    not public-key signing: anyone with the key can sign. Keep the key
+    out of the repo."""
+    body = {"kind": "mcp-guard-policy-bundle", "version": __version__,
+            "created": datetime.now(timezone.utc).isoformat(),
+            "signer": signer, "environment": env,
+            "policy": resolve_policy(policy, env) if env else (policy or {})}
+    canon = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+    body["signature"] = _hmac.new(_bundle_key(key), canon, hashlib.sha256).hexdigest()
+    body["algorithm"] = "hmac-sha256"
+    return body
+
+def verify_policy_bundle(bundle, key=None):
+    if not isinstance(bundle, dict) or bundle.get("kind") != "mcp-guard-policy-bundle":
+        return {"valid": False, "error": "not an mcp-guard policy bundle"}
+    sig = bundle.get("signature") or ""
+    body = {k: v for k, v in bundle.items() if k not in ("signature", "algorithm")}
+    canon = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+    want = _hmac.new(_bundle_key(key), canon, hashlib.sha256).hexdigest()
+    ok = _hmac.compare_digest(sig, want)
+    return {"valid": ok, "signer": bundle.get("signer"),
+            "environment": bundle.get("environment"), "created": bundle.get("created"),
+            "error": None if ok else "signature does not match - bundle was edited or key is wrong"}
+
+def request_approval_webhook(url, result, timeout=30, opener=None, token=None):
+    """Ask a human through a webhook. POSTs the pending call, expects
+    JSON back: {"approved": true/false} (also accepts yes/no/approve).
+    Any failure - timeout, bad JSON, HTTP error - counts as no. An
+    approval path that fails open is not an approval path."""
+    payload = {"kind": "mcp-guard-approval", "tool": result.get("tool"),
+               "args": result.get("args"), "reasons": result.get("reasons"),
+               "source": result.get("source"), "user": result.get("user"),
+               "session": result.get("session"), "request_id": result.get("request_id")}
+    headers = {"Content-Type": "application/json"}
+    if token: headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=timeout) as resp:
+            data = json.loads(resp.read() or b"{}")
+    except Exception as e:
+        return {"approved": False, "error": str(e)}
+    v = data.get("approved", data.get("decision", data.get("answer")))
+    if isinstance(v, str): v = v.strip().lower() in ("yes", "y", "approve", "approved", "true")
+    return {"approved": bool(v), "by": data.get("by"), "error": None}
+
+def entity_risk(audit, key="user"):
+    """Risk score per user or per session, worst first. Same maths as
+    the overall score, just split up - handy for spotting the one
+    session that went sideways."""
+    groups = {}
+    for r in audit.get("results", []):
+        groups.setdefault(str(r.get(key) or "default"), []).append(r)
+    out = []
+    for name, rows in groups.items():
+        stats = {v: sum(1 for r in rows if r["verdict"] == v) for v in ("allow", "approve", "block")}
+        score = round(100 * (stats["block"] + stats["approve"] * 0.4) / max(len(rows), 1))
+        level = "critical" if score >= 60 else "high" if score >= 35 else "medium" if score >= 15 else "low"
+        out.append({key: name, "score": score, "level": level, "total": len(rows),
+                    "stats": stats, "spend_usd": round(sum(r.get("cost_usd", 0) for r in rows), 4),
+                    "untrusted": sum(1 for r in rows if r.get("source") == "untrusted"),
+                    "findings": sorted({f for r in rows for f in r.get("findings", [])})})
+    return sorted(out, key=lambda x: (-x["score"], -x["total"], x[key]))
+
+def dry_run(calls, policy=None, premium=False):
+    """Check everything, change nothing. Same verdicts as a real run,
+    labelled as would-have-happened."""
+    audit = evaluate(calls, policy, premium=premium)
+    return {"dry_run": True, "mode": "dry-run", "stats": audit["stats"],
+            "would_block": [r["index"] for r in audit["results"] if r["verdict"] == "block"],
+            "would_ask": [r["index"] for r in audit["results"] if r["verdict"] == "approve"],
+            "risk": risk_score(audit), "results": audit["results"]}
+
+def shadow_metrics(calls, live_policy=None, shadow_policy=None, premium=True):
+    """Run a candidate policy next to the live one and count what would
+    change, without enforcing it. Use it for a week before flipping a
+    stricter policy on in prod."""
+    live = evaluate(calls, live_policy, premium=premium)
+    shadow = evaluate(calls, shadow_policy, premium=premium)
+    changed, stricter, looser = [], 0, 0
+    rank = {"allow": 0, "approve": 1, "block": 2}
+    for a, b in zip(live["results"], shadow["results"]):
+        if a["verdict"] != b["verdict"]:
+            changed.append({"index": a["index"], "tool": a["tool"],
+                            "live": a["verdict"], "shadow": b["verdict"]})
+            if rank[b["verdict"]] > rank[a["verdict"]]: stricter += 1
+            else: looser += 1
+    return {"mode": "shadow", "total": live["total"],
+            "live_stats": live["stats"], "shadow_stats": shadow["stats"],
+            "changed": changed, "would_tighten": stricter, "would_loosen": looser,
+            "shadow_risk": risk_score(shadow),
+            "prometheus": shadow_prometheus(live, shadow)}
+
+def shadow_prometheus(live, shadow):
+    lines = ["# HELP mcpguard_shadow_calls Shadow-mode verdict counts",
+             "# TYPE mcpguard_shadow_calls counter"]
+    for v in ("allow", "approve", "block"):
+        lines.append(f'mcpguard_shadow_calls{{verdict="{v}"}} {shadow["stats"][v]}')
+        lines.append(f'mcpguard_live_calls{{verdict="{v}"}} {live["stats"][v]}')
+    return "\n".join(lines) + "\n"
+
+def incident_bundle(out_path, audit, policy=None, note=""):
+    """One zip to hand to whoever is investigating: audit, report,
+    policy as-run, a plain timeline, and hashes of each file."""
+    rep = report(audit, premium=True)
+    timeline = ["# Incident timeline", "", note or "(no note given)", ""]
+    for r in audit["results"]:
+        timeline.append(f"- {r.get('timestamp') or 'no timestamp'} #{r['index']} "
+                        f"{r['verdict']} {r['tool']} (user {r.get('user')}, "
+                        f"session {r.get('session')}, source {r.get('source')}): "
+                        + "; ".join(r["reasons"]))
+    files = {"audit.json": json.dumps(audit, indent=2, default=str),
+             "report.json": json.dumps(rep, indent=2, default=str),
+             "policy.json": json.dumps(policy or audit.get("policy") or {}, indent=2, default=str),
+             "timeline.md": "\n".join(timeline) + "\n",
+             "risk-by-user.json": json.dumps(entity_risk(audit, "user"), indent=2),
+             "risk-by-session.json": json.dumps(entity_risk(audit, "session"), indent=2)}
+    manifest = {"kind": "mcp-guard-incident", "version": __version__,
+                "created": datetime.now(timezone.utc).isoformat(),
+                "stats": audit["stats"], "risk": rep["risk"],
+                "files": {name: hashlib.sha256(text.encode()).hexdigest()
+                          for name, text in files.items()}}
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in files.items(): z.writestr(name, text)
+        z.writestr("manifest.json", json.dumps(manifest, indent=2))
+    return {"path": out_path, "files": sorted(files) + ["manifest.json"],
+            "stats": audit["stats"], "risk": rep["risk"]}
+
+READ_ONLY_HINTS = ("search", "read", "get", "list", "fetch", "view", "lookup", "query", "describe")
+def discover_tools(payload):
+    """Turn a server's tools/list answer into a starter policy.
+    Read-only sounding tools allow, destructive sounding block, the
+    rest ask. It is a starting point to edit, not a decision."""
+    tools = []
+    if isinstance(payload, dict):
+        tools = (payload.get("result") or {}).get("tools") or payload.get("tools") or []
+    elif isinstance(payload, list):
+        tools = payload
+    table, notes = {}, []
+    for t in tools:
+        name = str(t.get("name") or "").strip() if isinstance(t, dict) else ""
+        if not name: continue
+        low = name.lower()
+        if any(d in low for d in DESTRUCTIVE):
+            table[name] = "block"; notes.append(f"{name}: blocked, name sounds destructive")
+        elif any(low.startswith(h) or f"_{h}" in low for h in READ_ONLY_HINTS):
+            table[name] = "allow"; notes.append(f"{name}: allowed, name sounds read-only")
+        else:
+            table[name] = "approve"; notes.append(f"{name}: ask a human, could not tell from the name")
+    policy = {**deepcopy(DEFAULT_POLICY), "tools": table, "default_action": "block"}
+    return {"tools_found": len(table), "policy": policy, "notes": notes,
+            "allowlist": sorted(n for n, v in table.items() if v == "allow")}
+
+def doctor(config=None, policy=None, policy_path=None, audit_path=None, env=None):
+    """Check the setup before blaming the policy. Plain list of
+    ok / warn / error lines; exit code follows the errors."""
+    checks = []
+    def add(level, name, detail): checks.append({"level": level, "check": name, "detail": detail})
+    add("ok", "python", platform.python_version())
+    add("ok", "version", __version__)
+    if env is not None:
+        if str(env).lower() in ENVIRONMENTS: add("ok", "environment", str(env).lower())
+        else: add("error", "environment", f"{env!r} is not dev, stage or prod")
+    if policy_path:
+        if os.path.exists(policy_path): add("ok", "policy file", policy_path)
+        else: add("error", "policy file", f"{policy_path} does not exist")
+    if policy is not None:
+        try:
+            resolved = resolve_policy(policy, env)
+        except ValueError as e:
+            add("error", "environment policy", str(e)); resolved = policy
+        merged = {**deepcopy(DEFAULT_POLICY), **resolved,
+                  "tools": {**DEFAULT_POLICY["tools"], **(resolved.get("tools") or {})}}
+        v = validate_policy(merged)
+        for e in v["errors"]: add("error", "policy", e)
+        for w in v["warnings"]: add("warn", "policy", w)
+        if v["valid"] and not v["warnings"]: add("ok", "policy", "valid")
+        if merged.get("redact_secrets") is False:
+            add("warn", "redaction", "redact_secrets is off, secrets will land in the audit log")
+        if not merged.get("block_untrusted_destructive"):
+            add("warn", "untrusted", "destructive calls from untrusted content are not blocked")
+    else:
+        add("warn", "policy", "no policy given, built-in defaults will be used")
+    cfg = config or {}
+    for key in ("upstream", "host", "port"):
+        if cfg.get(key): add("ok", f"config {key}", str(cfg[key]))
+    if cfg.get("auth_token"): add("ok", "config auth_token", "set (not shown)")
+    if audit_path:
+        folder = os.path.dirname(os.path.abspath(audit_path))
+        if os.path.isdir(folder) and os.access(folder, os.W_OK):
+            add("ok", "audit path", audit_path)
+        else:
+            add("error", "audit path", f"cannot write in {folder}")
+        if os.path.exists(audit_path):
+            try:
+                entries = [json.loads(l) for l in open(audit_path) if l.strip()]
+                chain = verify_chain(entries)
+                add("ok" if chain["valid"] else "error", "audit chain",
+                    f"{len(entries)} entries, " + ("chain intact" if chain["valid"] else "chain broken - old lines were edited"))
+            except Exception as e:
+                add("error", "audit chain", f"could not read {audit_path}: {e}")
+    errors = sum(1 for c in checks if c["level"] == "error")
+    warns = sum(1 for c in checks if c["level"] == "warn")
+    return {"ok": errors == 0, "errors": errors, "warnings": warns, "checks": checks}
+
+def perf_test(calls_per_audit=100, audits=20, policy=None):
+    """Rough timing on synthetic calls, on this machine. Not a
+    benchmark to quote at anyone - just a smoke check that evaluate()
+    has not got slow."""
+    tools = ["search", "read_file", "send_email", "create_refund", "export_customers"]
+    calls = [{"tool": tools[i % len(tools)], "args": {"q": "x", "amount": i % 7},
+              "cost_usd": 0.01, "source": "untrusted" if i % 5 == 0 else "agent",
+              "scope": "read", "user": f"u{i % 4}", "session": f"s{i % 3}"}
+             for i in range(calls_per_audit)]
+    times = []
+    for _ in range(audits):
+        start = time.perf_counter()
+        evaluate(calls, policy, premium=True)
+        times.append((time.perf_counter() - start) * 1000)
+    times.sort()
+    def pct(p): return round(times[min(len(times) - 1, int(len(times) * p))], 3)
+    total_ms = sum(times)
+    return {"calls_per_audit": calls_per_audit, "audits": audits,
+            "ms_per_audit_p50": pct(0.5), "ms_per_audit_p95": pct(0.95),
+            "ms_per_call_p50": round(pct(0.5) / max(calls_per_audit, 1), 4),
+            "calls_per_second": round(calls_per_audit * audits / (total_ms / 1000)) if total_ms else None}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="mcpguard", description="Audit MCP/agent tool calls against a permission policy. Local only.")
     p.add_argument("file", nargs="?", help="JSON file: list of calls, or {calls:[], policy:{}}")
@@ -968,6 +1239,21 @@ def main(argv=None):
     p.add_argument("--init", action="store_true", help="first-run wizard: writes policy.json + config.json")
     p.add_argument("--init-dir", default=".")
     p.add_argument("--yes", action="store_true", help="wizard with defaults, no questions")
+
+    p.add_argument("--env", choices=list(ENVIRONMENTS), help="environment policy: dev, stage or prod")
+    p.add_argument("--dry-run", action="store_true", help="check only, label verdicts would-block/would-ask, exit 0")
+    p.add_argument("--shadow-policy", help="candidate policy JSON to run in shadow mode next to the live one")
+    p.add_argument("--sign-policy", metavar="OUT", help="write a signed policy bundle to OUT and exit")
+    p.add_argument("--verify-bundle", metavar="FILE", help="check a signed policy bundle and exit")
+    p.add_argument("--bundle", metavar="FILE", help="use the policy inside a signed bundle (checked first)")
+    p.add_argument("--bundle-key", help="signing key for bundles (or MCPGUARD_BUNDLE_KEY)")
+    p.add_argument("--signer", default="", help="name recorded in a signed bundle")
+    p.add_argument("--approval-webhook", help="POST pending approvals here, expect {approved: true/false}")
+    p.add_argument("--incident-bundle", metavar="OUT.zip", help="write an incident zip: audit, report, policy, timeline (premium)")
+    p.add_argument("--discover-tools", metavar="FILE", help="tools/list JSON from a server; print a starter allowlist policy")
+    p.add_argument("--doctor", action="store_true", help="check config/policy/paths and exit")
+    p.add_argument("--perf", nargs="?", type=int, const=100, metavar="CALLS", help="rough timing check, CALLS per audit")
+    p.add_argument("--risk-by", choices=["user","session"], help="print risk split by user or session")
     a = p.parse_args(argv)
     if a.check_update: print(json.dumps(check_update(),indent=2)); return 0
     if a.init:
@@ -986,10 +1272,49 @@ def main(argv=None):
         for e in tail_audit(a.tail, follow=a.follow):
             print(f"{e.get('ts','')} {e.get('final_verdict', e.get('verdict','?')):8} {e.get('tool','')} - {'; '.join(e.get('reasons',[]))}", flush=True)
         return 0
+    if a.perf:
+        print(json.dumps(perf_test(a.perf), indent=2)); return 0
+    if a.verify_bundle:
+        try:
+            res = verify_policy_bundle(json.load(open(a.verify_bundle)), a.bundle_key)
+        except (ValueError, OSError) as e:
+            print(str(e), file=sys.stderr); return 2
+        print(json.dumps(res, indent=2)); return 0 if res["valid"] else 1
+    if a.discover_tools:
+        print(json.dumps(discover_tools(json.load(open(a.discover_tools))), indent=2)); return 0
     premium = verify_licence(a.licence) if a.licence else False
     if a.licence and not premium:
         print("Invalid licence key.", file=sys.stderr); return 2
     policy = json.load(open(a.policy)) if a.policy else None
+    if a.bundle:
+        bundle = json.load(open(a.bundle))
+        try:
+            checked = verify_policy_bundle(bundle, a.bundle_key)
+        except ValueError as e:
+            print(str(e), file=sys.stderr); return 2
+        if not checked["valid"]:
+            print("Bundle check failed: " + str(checked["error"]), file=sys.stderr); return 1
+        policy = bundle.get("policy") or {}
+        if not a.env and bundle.get("environment"): a.env = bundle["environment"]
+    if a.sign_policy:
+        try:
+            bundle = sign_policy_bundle(policy or DEFAULT_POLICY, a.bundle_key, a.signer, a.env)
+        except ValueError as e:
+            print(str(e), file=sys.stderr); return 2
+        with open(a.sign_policy, "w") as f: json.dump(bundle, f, indent=2)
+        print(json.dumps({"signed": a.sign_policy, "environment": bundle["environment"],
+                          "signer": bundle["signer"]}, indent=2)); return 0
+    if a.doctor:
+        res = doctor(cfg, policy, a.policy, cfg.get("audit"), a.env)
+        for c in res["checks"]: print(f"{c['level']:5} {c['check']}: {c['detail']}")
+        print("doctor: " + ("ok" if res["ok"] else f"{res['errors']} error(s)")
+              + (f", {res['warnings']} warning(s)" if res["warnings"] else ""))
+        return 0 if res["ok"] else 1
+    if a.env or (policy or {}).get("environments") or (policy or {}).get("environment"):
+        try:
+            policy = resolve_policy(policy, a.env)
+        except ValueError as e:
+            print(str(e), file=sys.stderr); return 2
     if a.rules:
         policy = dict(policy or {})
         policy["rules"] = [l.strip() for l in open(a.rules) if l.strip() and not l.strip().startswith("#")]
@@ -1043,6 +1368,28 @@ def main(argv=None):
         p.print_help(); return 1
     try:
         out = evaluate(calls, policy, premium=premium)
+        if a.dry_run:
+            print(json.dumps(dry_run(calls, policy, premium=premium), indent=2)); return 0
+        if a.shadow_policy:
+            print(json.dumps(shadow_metrics(calls, policy, resolve_policy(json.load(open(a.shadow_policy)), a.env), premium=True), indent=2))
+            return 1 if out["stats"]["block"] else 0
+        if a.risk_by:
+            print(json.dumps(entity_risk(out, a.risk_by), indent=2))
+            return 1 if out["stats"]["block"] else 0
+        if a.incident_bundle:
+            if not premium:
+                print("Incident bundle is premium. One-time, no monthly fee.", file=sys.stderr); return 3
+            print(json.dumps(incident_bundle(a.incident_bundle, out, policy), indent=2))
+            return 1 if out["stats"]["block"] else 0
+        if a.approval_webhook:
+            decisions = {}
+            for r in out["results"]:
+                if r["verdict"] == "approve":
+                    ans = request_approval_webhook(a.approval_webhook, r)
+                    decisions[r["index"]] = "approved" if ans["approved"] else "rejected"
+                    r["decision"] = decisions[r["index"]]
+                    if ans.get("error"): r["approval_error"] = ans["error"]
+            out["decisions"] = decisions
         if a.plugins: out = apply_plugins(out, calls, load_plugins(a.plugins))
         if a.rate_limit:
             limiter=RateLimiter(a.rate_limit,60); seen={}

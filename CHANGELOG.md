@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.1.0
+- Environment policies dev/stage/prod (--env, page selector)
+- Signed policy bundles, HMAC (--sign-policy/--verify-bundle/--bundle)
+- Approval webhook callback, fails closed (--approval-webhook)
+- Dry-run and shadow mode with metrics (--dry-run/--shadow-policy)
+- Incident bundle zip, premium (--incident-bundle)
+- Risk by user/session in report and on the page
+- Tool discovery from tools/list (--discover-tools)
+- Doctor checks (--doctor), perf check (--perf), fuzz tests
+- Page flow: fear, sample, relief; settings folded; CTA repeated
+
 ## v1.0.0
 - Installers: one command on macOS/Linux (install.sh) and Windows
   (install.ps1), pip package (pyproject, mcp-guard / -proxy / -http

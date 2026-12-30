@@ -47,7 +47,7 @@ function policy(){const tools={};Object.keys(TOOLS).forEach(t=>tools[t]=$("tool-
  max_calls_per_run:+$("capRate").value,allowed_scopes:$("scopes").value.split(",").map(s=>s.trim()).filter(Boolean),
  block_untrusted_destructive:$("blockUntrusted").checked,redact_secrets:$("redactToggle").checked&&settings.redaction_level!=="off",
  redaction_level:settings.redaction_level,tool_options:TOOLOPTS,
- approval_ttl_seconds:(+$("optTtl").value||15)*60,
+ environment:$("optEnv")? $("optEnv").value:"dev",approval_ttl_seconds:(+$("optTtl").value||15)*60,
  budgets:{per_user_day:+$("budgetUser").value||undefined,per_tool_day:+$("budgetTool").value||undefined,per_day:+$("budgetDay").value||undefined}};}
 function redact(v){if(settings.redaction_level==="off")return v;
  if(typeof v==="string"){let out=v.replace(/sk-[A-Za-z0-9_-]{8,}/g,"[REDACTED:api-key]").replace(/ghp_[A-Za-z0-9]{20,}/g,"[REDACTED:github-token]").replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g,"[REDACTED:jwt]");
@@ -98,7 +98,12 @@ function runAudit(){let calls;try{calls=parseInput($("input").value);}catch(e){$
  $("sessions").innerHTML=sessions.length>1||sessions[0].session!=="default"?sessions.map(g=>`<span class="session">${g.session}: ${g.total} calls · ${g.block} block · ${g.approve} approve</span>`).join(""):"";
  renderQueue();
  const W={en:["blocked","need approval","allowed","of","calls"],hi:["roka gaya","manzoori chahiye","allowed","mein se","calls"],es:["bloqueadas","necesitan aprobación","permitidas","de","llamadas"]}[settings.report_language]||[];
- $("risk").innerHTML=`<div class="risk">Risk score <b>${risk.score}/100</b> · ${risk.level.toUpperCase()} — ${stats.block} ${W[0]}, ${stats.approve} ${W[1]}, ${stats.allow} ${W[2]} ${W[3]} ${results.length} ${W[4]}.</div>`;
+ const byUser={};results.forEach(r=>{(byUser[r.user]=byUser[r.user]||[]).push(r);});
+ const riskRows=Object.entries(byUser).map(([u,rs])=>{const b=rs.filter(r=>r.verdict==="block").length,a=rs.filter(r=>r.verdict==="approve").length;
+  return{u,n:rs.length,b,a,score:Math.round(100*(b+a*0.4)/rs.length)};}).sort((x,y)=>y.score-x.score);
+ $("riskBy").innerHTML=riskRows.length>1?`<p class="hint">Risk by user, worst first:</p><table><tr><th>user</th><th>calls</th><th>block</th><th>approve</th><th>score</th></tr>${riskRows.map(r=>`<tr><td>${r.u}</td><td>${r.n}</td><td>${r.b}</td><td>${r.a}</td><td>${r.score}/100</td></tr>`).join("")}</table>`:"";
+ const dry=$("dryRun")&&$("dryRun").checked;
+ $("risk").innerHTML=`<div class="risk">${dry?"Dry run - nothing was enforced. Would block "+stats.block+", would ask on "+stats.approve+". ":""}Risk score <b>${risk.score}/100</b> · ${risk.level.toUpperCase()} — ${stats.block} ${W[0]}, ${stats.approve} ${W[1]}, ${stats.allow} ${W[2]} ${W[3]} ${results.length} ${W[4]}.</div>`;
  const pct=v=>results.length?Math.round(100*v/results.length):0;
  $("chart").innerHTML=`<div class="bar"><div style="background:#2f9e44;width:${pct(stats.allow)}%">${stats.allow} allow</div><div style="background:#f2b705;color:#111;width:${pct(stats.approve)}%">${stats.approve} approve</div><div style="background:#e03131;width:${pct(stats.block)}%">${stats.block} block</div></div>`;
  $("stats").innerHTML=`<div class="stat">${stats.allow} allow</div><div class="stat">${stats.approve} approve</div><div class="stat">${stats.block} block</div>`;
@@ -174,7 +179,7 @@ function renderQueue(){if(!lastAudit)return;const q=lastAudit.results.filter(r=>
   $("queueMsg").textContent=pending?pending+" still pending.":"Queue clear — decisions logged for the audit log export.";
   renderQueue();});}
 function liveRetest(){if($("liveTest")&&$("liveTest").checked&&lastAudit)runAudit();}
-["capCall","capRun","capRate","scopes","defaultAction","blockUntrusted","redactToggle"].forEach(id=>{$(id).addEventListener("change",liveRetest);});
+["capCall","capRun","capRate","scopes","defaultAction","blockUntrusted","redactToggle","dryRun"].forEach(id=>{$(id).addEventListener("change",liveRetest);});
 $("addTool").onclick=()=>{const t=$("newTool").value.trim().replace(/\s+/g,"_");if(!t)return;
  if(t in TOOLS){$("policyMsg").textContent="Rule already exists for "+t;return;}
  TOOLS[t]="approve";renderTools();$("policyMsg").textContent="Added rule: "+t+" → approve (change it above).";$("newTool").value="";liveRetest();};
@@ -293,3 +298,16 @@ $("restoreFile").onchange=e=>{const f=e.target.files[0];if(!f)return;
   refreshProfiles();refreshSaved();$("settingsMsg").textContent="Backup restored.";liveRetest();}
  catch(err){$("settingsMsg").textContent="That backup file did not parse.";}});};
 runAudit();
+
+$("optEnv").onchange=()=>{const env=$("optEnv").value;
+ $("defaultAction").value=env==="prod"?"block":"approve";
+ if(env!=="dev")$("blockUntrusted").checked=true;
+ $("policyMsg").textContent=env==="prod"?"Prod: unknown tools block by default. You can change that below, but think first."
+  :env==="stage"?"Stage: unknown tools ask a human, untrusted destructive calls block."
+  :"Dev: unknown tools ask a human.";
+ liveRetest();};
+$("incidentBtn").onclick=()=>gate(()=>{if(!lastAudit)return alert("Run an audit first");
+ download("mcp-guard-incident.json",{kind:"mcp-guard-incident",exported_at:new Date().toISOString(),
+  stats:lastAudit.stats,risk:lastAudit.risk,policy:lastAudit.policy,results:lastAudit.results,
+  timeline:lastAudit.results.map(r=>`#${r.index} ${r.verdict} ${r.tool} (user ${r.user}, session ${r.session}, source ${r.source}): ${r.reasons.join("; ")}`)});});
+const demo2=$("demo2"); if(demo2)demo2.onclick=()=>$("demo").click();
