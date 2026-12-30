@@ -4,7 +4,11 @@
 
 MCP Guard is a local permission proxy + audit vault for AI agent / MCP tool calls. Every proposed tool call is checked against your policy — allow, approve, or block — with dollar caps, rate caps, scope checks, secret redaction, and a provenance audit trail. It runs on your machine. Your keys and logs never leave it.
 
-## Pricing — one-time, no monthly fee
+![MCP Guard](social-preview.png)
+
+**Live demo:** https://amanvicky.github.io/mcp-guard/ — one-click attack demo, no install.
+
+## Free vs Premium — one-time, no monthly fee
 
 | | Free | Premium |
 |---|---|---|
@@ -12,7 +16,9 @@ MCP Guard is a local permission proxy + audit vault for AI agent / MCP tool call
 | Audits | 100 calls / audit | Unlimited |
 | Policy engine (allow/approve/block, $ caps, rate caps, scopes) | ✅ | ✅ |
 | Attack samples + dashboard | ✅ | ✅ |
-| Policy export/import (CI, team) | — | ✅ |
+| Templates pack (finance, email, CRM, DevOps) | — | ✅ |
+| Risk report | Summary | Full |
+| Policy / audit vault export, team use | — | ✅ |
 | Audit vault export with provenance | — | ✅ |
 | CLI | ✅ | ✅ |
 
@@ -31,6 +37,9 @@ open index.html        # or: python3 -m http.server 8000
 # CLI
 python3 mcpguard.py --sample injection-refund
 python3 mcpguard.py your-tool-calls.json
+python3 mcpguard.py your-tool-calls.json --report
+python3 mcpguard.py --sample injection-transfer
+python3 mcpguard.py --template finance --licence YOUR-KEY your-tool-calls.json  # premium
 python3 mcpguard.py --export-policy --licence YOUR-KEY   # premium
 ```
 
@@ -47,3 +56,7 @@ Deterministic policy engine, not a tuned model. It blocks what your policy forbi
 python3 -m unittest discover -s tests -v
 python3 bench.py
 ```
+
+## Integrate
+
+MCP, LangGraph, OpenAI tools and CI snippets are in the web app (Integrate section) — audit proposed calls, block on verdict, exit 1 gates CI.

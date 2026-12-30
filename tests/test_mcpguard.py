@@ -31,3 +31,15 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+from mcpguard import TEMPLATES, risk_score, report
+class T2(unittest.TestCase):
+    def test_templates(self):
+        self.assertEqual(set(TEMPLATES),{"finance","email","crm","devops"})
+        r=evaluate(SAMPLES["injection-transfer"],TEMPLATES["finance"]);self.assertEqual(r["results"][0]["verdict"],"block")
+    def test_risk_report(self):
+        a=evaluate(SAMPLES["injection-refund"]);self.assertGreater(risk_score(a)["score"],0)
+        self.assertFalse(report(a)["full"]);self.assertTrue(report(a,premium=True)["full"])
+    def test_new_samples_blocked(self):
+        for n in ["injection-delete","injection-transfer"]:
+            self.assertEqual(evaluate(SAMPLES[n])["results"][0]["verdict"],"block")

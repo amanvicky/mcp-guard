@@ -1,27 +1,58 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MCP Guard — permission proxy & audit vault for AI agents</title><link rel="stylesheet" href="style.css"></head>
-<body><header><h1>🛡 MCP Guard</h1><p>Your AI agent has API keys. One poisoned email can refund, export, or delete. MCP Guard checks every tool call against your policy — locally, before it runs.</p>
-<p class="price">Free to download & use · <b>Premium one-time</b> · no monthly fee, ever</p>
-<span id="tier" class="badge">FREE TIER</span></header>
+<title>MCP Guard — permission proxy & audit vault for AI agents</title><meta name="description" content="Local permission proxy + audit vault for AI agent / MCP tool calls. Free download, premium one-time.">
+<meta property="og:title" content="MCP Guard"><meta property="og:image" content="social-preview.png"><link rel="stylesheet" href="style.css"></head>
+<body>
+<header class="hero"><nav><b>🛡 MCP Guard</b><span id="tier" class="badge">FREE TIER</span></nav>
+<h1>Your agent has API keys.<br><span>One poisoned email can spend them.</span></h1>
+<p class="sub">MCP Guard checks every MCP / agent tool call against your policy — allow, approve, or block — locally, before it runs. Refunds, exports, deletes and runaway loops stopped with reasons a security reviewer can read.</p>
+<div class="row"><button id="demo" class="primary big">▶ One-click live attack demo</button><a class="btn" href="#audit">Audit my calls</a><a class="btn" href="#upgrade">Premium one-time</a></div>
+<p class="trust">Free to download &amp; use · Premium one-time · No monthly fee · Local-first · Your keys &amp; logs never leave your machine</p>
+<div class="cards"><div>⛔<b>Block injection</b><small>Destructive tools from untrusted email/web/doc content</small></div><div>💸<b>Spend caps</b><small>Per-call, per-run and rate limits</small></div><div>🧾<b>Audit vault</b><small>Provenance + secret redaction on every call</small></div><div>🔌<b>Any stack</b><small>MCP, LangGraph, OpenAI tools, CI</small></div></div>
+</header>
 <main>
-<section><h2>1. Tool calls</h2>
-<div class="row"><button data-sample="benign">Benign sample</button><button data-sample="injection-refund">⚠ Injection: refund</button>
-<button data-sample="injection-export">⚠ Injection: export</button><button data-sample="runaway-loop">Runaway loop</button></div>
-<textarea id="input" rows="12" spellcheck="false"></textarea>
+<section class="onboard"><h2>Start in 30 seconds</h2><ol><li>Click the live attack demo, or paste your tool-call log.</li><li>Pick a policy template or set allow / approve / block per tool.</li><li>Run audit → risk score, reasons, report export.</li></ol></section>
+
+<section id="audit"><h2>1. Tool calls</h2>
+<div class="row" id="samples"></div>
+<textarea id="input" rows="11" spellcheck="false" aria-label="Tool calls JSON"></textarea>
 <label>Import log file <input type="file" id="file" accept=".json"></label></section>
-<section><h2>2. Policy</h2><div id="tools"></div>
-<label>Max $ / call <input id="capCall" type="number" value="5" step="0.5"></label>
-<label>Max $ / run <input id="capRun" type="number" value="25" step="1"></label>
+
+<section><h2>2. Policy <small>templates pack 🔒 Premium</small></h2>
+<div class="row" id="templates"></div><div id="tools"></div>
+<div class="grid"><label>Max spend / call <input id="capCall" type="number" value="5" step="0.5"></label>
+<label>Max spend / run <input id="capRun" type="number" value="25"></label>
 <label>Max calls / run <input id="capRate" type="number" value="200"></label>
-<label>Allowed scopes (comma) <input id="scopes" value="read,write:draft"></label>
+<label>Allowed scopes (comma) <input id="scopes" value="read,write:draft"></label></div>
 <button id="exportPolicy">Export policy JSON 🔒 Premium</button></section>
-<section><h2>3. Audit</h2><button id="run" class="primary">Run audit</button>
-<div id="stats" class="stats"></div><div id="results"></div>
-<button id="exportAudit">Export audit JSON 🔒 Premium</button></section>
-<section id="upgrade"><h2>Premium — one-time</h2>
-<ul><li>Unlimited audits (free: 100 calls/audit)</li><li>Policy export/import for CI & team</li><li>Audit vault export with provenance</li><li>Own it forever. No subscription. Local-first, your keys never leave your machine.</li></ul>
-<p>Pay once, receive licence key, paste it here:</p>
-<input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"><button id="activate">Activate premium</button>
-<p id="licenceMsg"></p></section>
-</main><footer>Local-first · BYOK · zero server cost · audits recorded/proposed calls; put the CLI in CI or your agent loop for inline gating.</footer>
+
+<section><h2>3. Audit &amp; risk report</h2>
+<button id="run" class="primary big">Run audit</button>
+<div id="risk"></div><div id="chart"></div><div id="stats" class="stats"></div>
+<div class="row"><input id="search" placeholder="Search tool / reason / provenance…" style="flex:2">
+<select id="filter" style="flex:1"><option value="">All verdicts</option><option>allow</option><option>approve</option><option>block</option></select></div>
+<div id="results"></div>
+<div class="row"><button id="exportSummary">Export summary report (free)</button>
+<button id="exportAudit">Export full report + audit vault 🔒 Premium</button></div></section>
+
+<section><h2>Integrate in minutes</h2><div class="tabs row"><button data-tab="mcp">MCP</button><button data-tab="langgraph">LangGraph</button><button data-tab="openai">OpenAI tools</button><button data-tab="ci">CI gate</button></div>
+<pre id="snippet"></pre><button id="copySnippet">Copy snippet</button></section>
+
+<section id="upgrade"><h2>Premium — one-time, own forever</h2>
+<table><tr><th></th><th>Free</th><th>Premium</th></tr>
+<tr><td>Audits</td><td>100 calls / audit</td><td><b>Unlimited</b></td></tr>
+<tr><td>Policy engine + attack samples + dashboard</td><td>✅</td><td>✅</td></tr>
+<tr><td>Templates pack (finance, email, CRM, DevOps)</td><td>—</td><td>✅</td></tr>
+<tr><td>Risk report</td><td>Summary</td><td><b>Full report</b></td></tr>
+<tr><td>Policy / audit vault export</td><td>—</td><td>✅</td></tr>
+<tr><td>Team use (shared policy + licence)</td><td>—</td><td>✅</td></tr></table>
+<p>No subscription. No server. Pay once, paste your licence key, done.</p>
+<input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"><button id="activate" class="primary">Activate premium</button><p id="licenceMsg"></p></section>
+
+<section><h2>FAQ &amp; trust</h2>
+<details><summary>Does my data leave my machine?</summary><p>No. The web app and CLI run locally. No account, no server, no telemetry in this build.</p></details>
+<details><summary>Is this proof my agent is safe?</summary><p>No — honest limit: a deterministic policy guardrail + audit layer. It blocks what your policy forbids and escalates untrusted-source calls; it cannot judge intent inside an allowed tool.</p></details>
+<details><summary>How do I gate calls inline?</summary><p>Run the CLI in your agent loop or CI: exit code 1 when any call is blocked, so a bad run fails the build.</p></details>
+<details><summary>What format are logs?</summary><p>JSON list: tool, args, cost, source (user/agent/untrusted), scope, provenance.</p></details>
+</section>
+</main><footer>Local-first · BYOK · zero server cost · deterministic policy, not a tuned model.</footer>
 <script src="app.js"></script></body></html>
