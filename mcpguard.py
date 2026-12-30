@@ -2,7 +2,7 @@
 """MCP Guard — local permission proxy + audit vault for AI agent tool calls.
 Local-first, BYOK, zero server cost. One-time premium licence, no subscription.
 """
-import argparse, hashlib, json, re, sys
+import argparse, csv, hashlib, io, json, re, statistics, sys
 from copy import deepcopy
 
 LICENCE_HASH = "2f829a58ab6afbee1fbbc68871a8ffb9ccac73738a694e97323062a79b23a39e"
@@ -79,10 +79,15 @@ def evaluate(calls, policy=None, premium=False):
         results.append({"index": i, "tool": tool, "verdict": verdict, "reasons": reasons,
                         "cost_usd": cost, "source": source, "scope": scope,
                         "args": redact(args) if policy["redact_secrets"] else args,
-                        "provenance": call.get("provenance", source)})
+                        "provenance": call.get("provenance", source), "session": call.get("session") or call.get("run_id") or "default",
+                        "timestamp": call.get("timestamp") or call.get("ts")})
     stats = {v: sum(1 for r in results if r["verdict"] == v) for v in ("allow", "approve", "block")}
+    anomalies = detect_anomalies(calls, results, policy)
+    for a in anomalies:
+        results[a["index"]].setdefault("anomalies", []).append(a["type"])
     return {"results": results, "stats": stats, "spend_usd": round(spend, 4),
-            "total": len(results), "policy": policy}
+            "total": len(results), "policy": policy, "anomalies": anomalies,
+            "sessions": group_sessions(results)}
 
 SAMPLES = {
     "benign": [
@@ -123,9 +128,170 @@ def risk_score(audit):
 def report(audit,premium=False):
     r=risk_score(audit)
     base={"risk":r,"stats":audit["stats"],"spend_usd":audit["spend_usd"],"summary":f"{r['blocked']} blocked, {r['needs_approval']} need approval, {r['allowed']} allowed of {r['total']} calls. Risk {r['score']}/100 ({r['level']})."}
-    if premium: base.update({"results":audit["results"],"policy":audit["policy"],"full":True})
+    base.update({"anomalies":audit.get("anomalies",[]),"sessions":audit.get("sessions",[])})
+    if premium: base.update({"results":audit["results"],"policy":audit["policy"],"full":True,"compliance":compliance_mapping(audit)})
     else: base["full"]=False
     return base
+
+# --- v0.2.0: import formats, anomalies, sessions, approvals, compliance ---
+def _norm_call(c):
+    if not isinstance(c, dict): return {"tool": "unknown", "args": {"raw": str(c)}}
+    # OpenAI tool_calls shape
+    fn = c.get("function") if isinstance(c.get("function"), dict) else None
+    if fn:
+        args = fn.get("arguments", {})
+        if isinstance(args, str):
+            try: args = json.loads(args)
+            except Exception: args = {"raw": args}
+        return {"tool": fn.get("name", "unknown"), "args": args, "source": c.get("source", "agent"),
+                "scope": c.get("scope"), "cost_usd": c.get("cost_usd", 0), "session": c.get("session") or c.get("run_id")}
+    # LangChain shape
+    if "tool_input" in c or "action" in c:
+        a = c.get("action") if isinstance(c.get("action"), dict) else c
+        return {"tool": a.get("tool", "unknown"), "args": a.get("tool_input", {}) if isinstance(a.get("tool_input", {}), dict) else {"input": a.get("tool_input")},
+                "source": c.get("source", "agent"), "scope": c.get("scope"), "cost_usd": c.get("cost_usd", 0),
+                "session": c.get("session") or c.get("run_id")}
+    out = dict(c); out.setdefault("tool", c.get("name", "unknown")); out.setdefault("args", c.get("arguments", {}))
+    if isinstance(out["args"], str):
+        try: out["args"] = json.loads(out["args"])
+        except Exception: out["args"] = {"raw": out["args"]}
+    return out
+
+def parse_input(text, fmt="auto"):
+    """Parse JSON, JSONL, CSV, OpenAI or LangChain traces into call dicts. Returns (calls, policy_or_None)."""
+    text = (text or "").strip()
+    if not text: return [], None
+    if fmt == "auto":
+        if text.startswith("{") or text.startswith("["):
+            try:
+                json.loads(text); fmt = "json"
+            except Exception: fmt = "jsonl"
+        elif "," in text.splitlines()[0] and "tool" in text.splitlines()[0]: fmt = "csv"
+        else: fmt = "jsonl"
+    if fmt == "csv":
+        rows = list(csv.DictReader(io.StringIO(text))); calls = []
+        for r in rows:
+            c = {k.strip(): v for k, v in r.items() if k}
+            if c.get("args"):
+                try: c["args"] = json.loads(c["args"])
+                except Exception: c["args"] = {"raw": c["args"]}
+            if c.get("cost_usd"): 
+                try: c["cost_usd"] = float(c["cost_usd"])
+                except Exception: c["cost_usd"] = 0
+            calls.append(_norm_call(c))
+        return calls, None
+    if fmt == "jsonl":
+        return [_norm_call(json.loads(line)) for line in text.splitlines() if line.strip()], None
+    data = json.loads(text)
+    if isinstance(data, list): return [_norm_call(c) for c in data], None
+    if isinstance(data, dict):
+        # OpenAI response / LangChain run containers
+        for key in ("tool_calls", "calls", "actions", "steps", "trace"):
+            if isinstance(data.get(key), list):
+                return [_norm_call(c) for c in data[key]], data.get("policy")
+        if isinstance(data.get("choices"), list):
+            calls = []
+            for ch in data["choices"]:
+                msg = ch.get("message", {}) if isinstance(ch, dict) else {}
+                calls += [_norm_call(c) for c in msg.get("tool_calls", [])]
+            return calls, data.get("policy")
+        return [_norm_call(data)], data.get("policy")
+    return [], None
+
+def group_sessions(results):
+    groups = {}
+    for r in results:
+        g = groups.setdefault(r.get("session") or "default", {"session": r.get("session") or "default", "total": 0, "allow": 0, "approve": 0, "block": 0, "spend_usd": 0.0})
+        g["total"] += 1; g[r["verdict"]] += 1
+        if r["verdict"] != "block": g["spend_usd"] = round(g["spend_usd"] + r["cost_usd"], 4)
+    return list(groups.values())
+
+def detect_anomalies(calls, results=None, policy=None):
+    """Burst, unusual-tool and amount-spike flags. Flags only; verdicts unchanged."""
+    policy = {**deepcopy(DEFAULT_POLICY), **(policy or {})}
+    out = []; tools = [str(c.get("tool", "unknown")) for c in calls]
+    # burst: >=10 same tool in any 20-call window, flag first index of burst
+    flagged = set()
+    for i, t in enumerate(tools):
+        if tools[i:i+20].count(t) >= 10 and t not in flagged:
+            flagged.add(t); out.append({"index": i, "type": "burst", "tool": t,
+                "detail": f"{tools[i:i+20].count(t)}x '{t}' in a 20-call window (possible runaway loop)"})
+    known = set(policy.get("tools", {}))
+    for i, t in enumerate(tools):
+        if known and t not in known:
+            out.append({"index": i, "type": "unusual_tool", "tool": t, "detail": f"'{t}' is not in the policy tool list"})
+    amounts = []
+    for c in calls:
+        a = (c.get("args") or {}).get("amount") if isinstance(c.get("args"), dict) else None
+        amounts.append(float(a) if isinstance(a, (int, float)) else float(c.get("cost_usd", 0) or 0))
+    pos = [a for a in amounts if a > 0]
+    if len(pos) >= 3:
+        med = statistics.median(pos)
+        for i, a in enumerate(amounts):
+            if med > 0 and a >= max(10 * med, med + 100):
+                out.append({"index": i, "type": "amount_spike", "tool": tools[i],
+                    "detail": f"amount {a:g} is >=10x the median {med:g}"})
+    return out
+
+def approval_queue(audit):
+    return [r for r in audit["results"] if r["verdict"] == "approve"]
+
+def apply_decisions(audit, decisions):
+    """decisions: {index: 'approved'|'rejected'} for approve-verdict calls. Returns new audit dict."""
+    results = deepcopy(audit["results"]); log = []
+    for r in results:
+        d = decisions.get(r["index"], decisions.get(str(r["index"])))
+        if r["verdict"] == "approve" and d in ("approved", "rejected"):
+            r["decision"] = d; r["final_verdict"] = "allow" if d == "approved" else "block"
+            log.append({"index": r["index"], "tool": r["tool"], "decision": d})
+        else:
+            r["final_verdict"] = r["verdict"]
+    stats = {v: sum(1 for r in results if r["final_verdict"] == v) for v in ("allow", "approve", "block")}
+    return {**audit, "results": results, "final_stats": stats, "decision_log": log,
+            "pending_approvals": sum(1 for r in results if r["final_verdict"] == "approve")}
+
+COMPLIANCE_MAP = [
+    {"framework": "SOC 2", "control": "CC6.1", "name": "Logical access security", "evidence": "Per-tool allow/approve/block policy + allowed-scope checks on every call"},
+    {"framework": "SOC 2", "control": "CC6.6", "name": "Boundary protection", "evidence": "Destructive tools from untrusted content blocked; untrusted allow escalated to approve"},
+    {"framework": "SOC 2", "control": "CC7.2", "name": "System monitoring", "evidence": "Provenance audit trail, anomaly flags (burst/unusual tool/amount spike), risk score"},
+    {"framework": "SOC 2", "control": "CC8.1", "name": "Change management", "evidence": "Versioned policy export + approval decision log"},
+    {"framework": "HIPAA", "control": "164.312(a)(1)", "name": "Access control", "evidence": "Scope allow-list and per-tool verdicts before execution"},
+    {"framework": "HIPAA", "control": "164.312(b)", "name": "Audit controls", "evidence": "Redacted audit vault export with provenance per call"},
+    {"framework": "HIPAA", "control": "164.312(e)(1)", "name": "Transmission security", "evidence": "Local-first: keys/logs never leave the machine; secret redaction in exports"},
+]
+def compliance_mapping(audit):
+    return {"controls": COMPLIANCE_MAP, "findings": {"blocked": audit["stats"]["block"],
+            "needs_approval": audit["stats"]["approve"], "anomalies": len(audit.get("anomalies", []))},
+            "note": "Mapping aid for reviewers, not a compliance certification."}
+
+def validate_policy(policy):
+    errors, warnings = [], []
+    for tool, v in (policy.get("tools") or {}).items():
+        if v not in ("allow", "approve", "block"): errors.append(f"tool '{tool}': verdict must be allow/approve/block")
+    if policy.get("default_action") not in ("allow", "approve", "block"): errors.append("default_action must be allow/approve/block")
+    if policy.get("default_action") == "allow": warnings.append("default_action=allow lets unknown tools run")
+    for k in ("max_cost_per_call_usd", "max_cost_per_run_usd", "max_calls_per_run"):
+        if k in policy and (not isinstance(policy[k], (int, float)) or policy[k] < 0): errors.append(f"{k} must be a non-negative number")
+    return {"valid": not errors, "errors": errors, "warnings": warnings}
+
+def webhook_snippet(kind="slack"):
+    if kind == "slack":
+        return """# Alert on block/approve (set your own webhook URL; never commit it)
+import json, urllib.request
+def alert(audit, webhook_url):
+    bad = [r for r in audit["results"] if r["verdict"] != "allow"]
+    if not bad: return
+    text = "MCP Guard: " + ", ".join(r["verdict"] + " " + r["tool"] for r in bad)
+    req = urllib.request.Request(webhook_url, data=json.dumps({"text": text}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=5)"""
+    return """# Generic webhook: POST the audit summary as JSON
+import json, urllib.request
+def alert(audit, webhook_url):
+    payload = {"stats": audit["stats"], "anomalies": audit.get("anomalies", [])}
+    req = urllib.request.Request(webhook_url, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=5)"""
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="mcpguard", description="Audit MCP/agent tool calls against a permission policy. Local only.")
@@ -136,7 +302,11 @@ def main(argv=None):
     p.add_argument("--template",choices=list(TEMPLATES),help="policy template (premium pack)")
     p.add_argument("--report",action="store_true",help="risk report; full report premium")
     p.add_argument("--export-policy", action="store_true", help="print policy JSON (premium)")
+    p.add_argument("--format", choices=["auto","json","jsonl","csv"], default="auto", help="input format (OpenAI/LangChain traces auto-detected in JSON)")
+    p.add_argument("--compliance", action="store_true", help="SOC2/HIPAA control mapping in report (premium)")
+    p.add_argument("--webhook-snippet", choices=["slack","generic"], help="print alert snippet and exit")
     a = p.parse_args(argv)
+    if a.webhook_snippet: print(webhook_snippet(a.webhook_snippet)); return 0
     premium = verify_licence(a.licence) if a.licence else False
     if a.licence and not premium:
         print("Invalid licence key.", file=sys.stderr); return 2
@@ -151,15 +321,18 @@ def main(argv=None):
     if a.sample:
         calls = SAMPLES[a.sample]
     elif a.file:
-        data = json.load(open(a.file))
-        calls, policy = (data, policy) if isinstance(data, list) else (data.get("calls", []), data.get("policy", policy))
+        calls, file_policy = parse_input(open(a.file).read(), a.format)
+        policy = policy or file_policy
     else:
         p.print_help(); return 1
     try:
         out = evaluate(calls, policy, premium=premium)
     except ValueError as e:
         print(str(e), file=sys.stderr); return 3
-    print(json.dumps(report(out,premium=premium) if a.report else out, indent=2))
+    rep = report(out, premium=premium)
+    if a.compliance and not premium:
+        print("Compliance mapping is premium. Unlock once — no monthly fee.", file=sys.stderr); return 3
+    print(json.dumps(rep if (a.report or a.compliance) else out, indent=2))
     return 1 if out["stats"]["block"] else 0
 
 if __name__ == "__main__":

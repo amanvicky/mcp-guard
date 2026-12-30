@@ -19,3 +19,11 @@ pre{background:#070b18;border:1px solid #26325c;border-radius:10px;padding:14px;
 .risk{font-size:22px;padding:14px;border-radius:12px;background:#070b18;margin:12px 0}.risk b{font-size:34px}
 details{margin:10px 0}summary{cursor:pointer;font-weight:600}
 @media(max-width:640px){h1{font-size:34px}.sub{font-size:16px}}
+
+.hint{color:#9aa7cc;font-size:14px}kbd{background:#24365e;border-radius:5px;padding:1px 7px}
+:focus-visible{outline:2px solid #7cc4ff;outline-offset:2px}button:hover{filter:brightness(1.2)}
+.anomaly{border-left:6px solid #b197fc;background:#171233;border-radius:9px;padding:10px 14px;margin:8px 0}
+.session{display:inline-block;background:#070b18;border:1px solid #26325c;border-radius:99px;padding:5px 13px;margin:3px}
+.queue-card{border-left:6px solid #f2b705;background:#070b18;border-radius:9px;padding:11px 14px;margin:8px 0}
+.decided{opacity:.65}.badge-anomaly{background:#3b2a6b;border-radius:99px;padding:1px 9px;font-size:12px}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}

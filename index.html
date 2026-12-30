@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MCP Guard — permission proxy & audit vault for AI agents</title><meta name="description" content="Local permission proxy + audit vault for AI agent / MCP tool calls. Free download, premium one-time.">
+<title>MCP Guard — permission proxy & audit vault for AI agents</title><link rel="stylesheet" href="style.css"><meta name="description" content="Local permission proxy + audit vault for AI agent / MCP tool calls. Free download, premium one-time.">
 <body>
 <header class="hero"><nav><b>🛡 MCP Guard</b><span id="tier" class="badge">FREE TIER</span></nav>
 <h1>Your agent has API keys.<br><span>One poisoned email can spend them.</span></h1>
@@ -14,7 +14,7 @@
 <section id="audit"><h2>1. Tool calls</h2>
 <div class="row" id="samples"></div>
 <textarea id="input" rows="11" spellcheck="false" aria-label="Tool calls JSON"></textarea>
-<label>Import log file <input type="file" id="file" accept=".json"></label></section>
+<label>Import log file — JSON, JSONL, CSV, OpenAI / LangChain traces <input type="file" id="file" accept=".json,.jsonl,.csv,.txt"></label><p class="hint">Formats auto-detected. Add <code>"session"</code> per call to group runs. Shortcuts: <kbd>Ctrl/⌘+Enter</kbd> run · <kbd>/</kbd> search · <kbd>d</kbd> demo · <kbd>?</kbd> help</p><p id="shortcutHelp" class="hint" hidden>Ctrl/⌘+Enter run audit · / focus search · d live demo · a approval queue · ? toggle this help</p></section>
 
 <section><h2>2. Policy <small>templates pack 🔒 Premium</small></h2>
 <div class="row" id="templates"></div><div id="tools"></div>
@@ -22,6 +22,14 @@
 <label>Max spend / run <input id="capRun" type="number" value="25"></label>
 <label>Max calls / run <input id="capRate" type="number" value="200"></label>
 <label>Allowed scopes (comma) <input id="scopes" value="read,write:draft"></label></div>
+<div class="grid"><label>Default action (unknown tools) <select id="defaultAction"><option>approve</option><option>allow</option><option>block</option></select></label>
+<label><input type="checkbox" id="blockUntrusted" checked style="width:auto"> Block destructive from untrusted</label>
+<label><input type="checkbox" id="redactToggle" checked style="width:auto"> Redact secrets</label>
+<label><input type="checkbox" id="liveTest" checked style="width:auto"> Test live (re-run on policy change)</label></div>
+<div class="row"><input id="newTool" placeholder="Add tool rule, e.g. issue_refund" style="flex:2"><button id="addTool">+ Add tool rule</button></div>
+<p id="policyMsg" class="hint"></p>
+<div class="row"><input id="policyName" placeholder="Saved policy name" style="flex:2"><button id="savePolicy">Save policy</button>
+<select id="savedPolicies" style="flex:2"></select><button id="loadPolicy">Load</button><button id="deletePolicy">Delete</button></div>
 <button id="exportPolicy">Export policy JSON 🔒 Premium</button></section>
 
 <section><h2>3. Audit &amp; risk report</h2>
@@ -29,11 +37,15 @@
 <div id="risk"></div><div id="chart"></div><div id="stats" class="stats"></div>
 <div class="row"><input id="search" placeholder="Search tool / reason / provenance…" style="flex:2">
 <select id="filter" style="flex:1"><option value="">All verdicts</option><option>allow</option><option>approve</option><option>block</option></select></div>
-<div id="results"></div>
+<div id="anomalies"></div><div id="sessions"></div><div id="results"></div>
 <div class="row"><button id="exportSummary">Export summary report (free)</button>
 <button id="exportAudit">Export full report + audit vault 🔒 Premium</button></div></section>
 
-<section><h2>Integrate in minutes</h2><div class="tabs row"><button data-tab="mcp">MCP</button><button data-tab="langgraph">LangGraph</button><button data-tab="openai">OpenAI tools</button><button data-tab="ci">CI gate</button></div>
+<section id="approvals"><h2>4. Approval queue</h2><p class="hint">Calls needing a human. Approve or reject — decisions are logged in the audit vault export.</p><div id="queue"><p>Run an audit first.</p></div><p id="queueMsg" class="hint"></p></section>
+
+<section><h2>Compliance mapping 🔒 Premium</h2><p>SOC 2 (CC6.1, CC6.6, CC7.2, CC8.1) and HIPAA (164.312) control mapping with evidence notes, included in the premium full report. A mapping aid for reviewers — not a certification.</p><button id="complianceBtn">Preview compliance mapping 🔒 Premium</button><div id="compliance"></div></section>
+
+<section><h2>Integrate in minutes</h2><div class="tabs row"><button data-tab="mcp">MCP</button><button data-tab="langgraph">LangGraph</button><button data-tab="openai">OpenAI tools</button><button data-tab="ci">CI gate</button><button data-tab="slack">Slack / webhook alert</button></div>
 <pre id="snippet"></pre><button id="copySnippet">Copy snippet</button></section>
 
 <section id="upgrade"><h2>Premium — one-time, own forever</h2>
@@ -43,7 +55,10 @@
 <tr><td>Templates pack (finance, email, CRM, DevOps)</td><td>—</td><td>✅</td></tr>
 <tr><td>Risk report</td><td>Summary</td><td><b>Full report</b></td></tr>
 <tr><td>Policy / audit vault export</td><td>—</td><td>✅</td></tr>
-<tr><td>Team use (shared policy + licence)</td><td>—</td><td>✅</td></tr></table>
+<tr><td>Team use (shared policy + licence)</td><td>—</td><td>✅</td></tr>
+<tr><td>Approval queue + decision log</td><td>✅</td><td>✅</td></tr>
+<tr><td>Policy builder, saved policies, anomaly detection</td><td>✅</td><td>✅</td></tr>
+<tr><td>SOC 2 / HIPAA compliance mapping in report</td><td>—</td><td>✅</td></tr></table>
 <p>No subscription. No server. Pay once, paste your licence key, done.</p>
 <input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"><button id="activate" class="primary">Activate premium</button><p id="licenceMsg"></p></section>
 
@@ -51,7 +66,7 @@
 <details><summary>Does my data leave my machine?</summary><p>No. The web app and CLI run locally. No account, no server, no telemetry in this build.</p></details>
 <details><summary>Is this proof my agent is safe?</summary><p>No — honest limit: a deterministic policy guardrail + audit layer. It blocks what your policy forbids and escalates untrusted-source calls; it cannot judge intent inside an allowed tool.</p></details>
 <details><summary>How do I gate calls inline?</summary><p>Run the CLI in your agent loop or CI: exit code 1 when any call is blocked, so a bad run fails the build.</p></details>
-<details><summary>What format are logs?</summary><p>JSON list: tool, args, cost, source (user/agent/untrusted), scope, provenance.</p></details>
+<details><summary>What format are logs?</summary><p>JSON, JSONL or CSV; OpenAI tool_calls and LangChain traces auto-detected. Fields: tool, args, cost, source (user/agent/untrusted), scope, provenance, session.</p></details>
 </section>
 </main><footer>Local-first · BYOK · zero server cost · deterministic policy, not a tuned model.</footer>
 <script src="app.js"></script></body></html>

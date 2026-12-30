@@ -59,3 +59,11 @@ python3 bench.py
 ## Integrate
 
 MCP, LangGraph, OpenAI tools and CI snippets are in the web app (Integrate section) — audit proposed calls, block on verdict, exit 1 gates CI.
+
+## What's new in v0.2.0
+
+Approval queue (approve/reject, decision log), policy builder with saved policies + test-live, session/run grouping, anomaly detection (burst / unusual tool / amount spike), SOC 2 + HIPAA compliance mapping in the premium full report, Slack/webhook alert snippet, JSONL/CSV/OpenAI/LangChain import, keyboard shortcuts (`Ctrl/⌘+Enter` run, `/` search, `d` demo, `a` approvals, `?` help). See CHANGELOG.md.
+
+## Snapshots
+
+The live demo shows, top to bottom: hero with one-click live attack demo; tool-call input with sample attacks and multi-format import; policy builder (templates, per-tool rules, caps, saved policies); audit + risk score with anomaly flags and session chips; approval queue; compliance mapping; integration snippets (MCP, LangGraph, OpenAI tools, CI, Slack/webhook); free-vs-premium table and FAQ. Open the demo and click the attack demo to see the blocked-refund view in seconds.
