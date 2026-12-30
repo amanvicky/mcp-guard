@@ -23,7 +23,7 @@ in the params. Wire that up where your agent reads email/web content.
 import argparse, json, os, subprocess, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcpguard import evaluate, DEFAULT_POLICY
+from mcpguard import evaluate, DEFAULT_POLICY, load_config, _entry_hash
 
 
 def call_from_params(params):
@@ -62,11 +62,22 @@ class Proxy:
         self.proc = subprocess.Popen(server_cmd, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True, bufsize=1)
         self.lock = threading.Lock()
+        self.prev_hash = "0" * 64
+        try:
+            lines = [l for l in open(audit_path) if l.strip()]
+            if lines: self.prev_hash = json.loads(lines[-1]).get("hash", self.prev_hash)
+        except (FileNotFoundError, ValueError):
+            pass
         self.history = []  # calls this run, so run caps mean something
 
     def log(self, entry):
-        with self.lock, open(self.audit_path, "a") as f:
-            f.write(json.dumps(entry) + "\n")
+        # hash-chained so edits to old lines show up in --verify-chain
+        with self.lock:
+            entry = dict(entry); entry["prev_hash"] = self.prev_hash
+            entry["hash"] = _entry_hash(entry, self.prev_hash)
+            self.prev_hash = entry["hash"]
+            with open(self.audit_path, "a") as f:
+                f.write(json.dumps(entry) + "\n")
 
     def check(self, params):
         call = call_from_params(params)
@@ -116,6 +127,7 @@ class Proxy:
 def main(argv=None):
     p = argparse.ArgumentParser(prog="proxy", description="MCP stdio proxy that checks tools/call against a policy.")
     p.add_argument("--policy", help="policy JSON file")
+    p.add_argument("--config", help="config file (JSON or key=value)")
     p.add_argument("--audit", default="audit.jsonl")
     p.add_argument("--approvals", default="approvals.txt")
     p.add_argument("--approve-timeout", type=float, default=120)
@@ -124,8 +136,10 @@ def main(argv=None):
     cmd = a.server[1:] if a.server[:1] == ["--"] else a.server
     if not cmd:
         p.print_help(); return 1
-    policy = json.load(open(a.policy)) if a.policy else None
-    return Proxy(cmd, policy, a.audit, a.approvals, a.approve_timeout).run()
+    cfg = load_config(a.config)
+    policy = json.load(open(a.policy or cfg["policy"])) if (a.policy or cfg.get("policy")) else None
+    return Proxy(cmd, policy, cfg.get("audit", a.audit), cfg.get("approvals", a.approvals),
+                 float(cfg.get("approve_timeout", a.approve_timeout))).run()
 
 
 if __name__ == "__main__":

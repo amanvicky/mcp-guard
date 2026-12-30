@@ -1,6 +1,16 @@
 # Changelog
 
 ## unreleased
+- HTTP proxy (http_proxy.py): POST /mcp checked before forwarding, /check, /health, bearer token option
+- Config file + MCPGUARD_* env, rule DSL (--rules), budgets per user/tool/day
+- Simulation/replay, policy test runner, attack library (24 cases, --attacks)
+- Wider secret/PII scanning, redaction levels (off / secrets / secrets+personal)
+- Approval expiry, hash-chained audit log (--verify-chain), SIEM export CEF/JSONL (premium)
+- Options everywhere: settings panel (theme, density, default policy, caps,
+  redaction, export format, report language), per-tool cap/note/quiet,
+  filter/sort/group, bulk approvals + option profiles (premium)
+- Docker/compose, install.sh, docs/, examples/ (Claude, Cursor, LangGraph, OpenAI)
+
 - proxy.py: stdio MCP proxy, tools/call checked before forwarding, audit.jsonl log
 - Live tail: mcpguard.py --tail audit.jsonl --follow
 - Policy version hash + --diff-policy, team roles (viewer/operator/admin, premium)

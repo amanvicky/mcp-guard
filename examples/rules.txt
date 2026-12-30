@@ -1,0 +1,6 @@
+# one rule per line, first match wins
+block tool=export_* when source=untrusted
+block tool=delete_* 
+approve tool=send_email when cost>1
+approve tool=create_refund when amount>50
+allow tool=search when source=user

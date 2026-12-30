@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "my-server-guarded": {
+      "command": "python3",
+      "args": ["/path/to/mcp-guard/proxy.py", "--policy", "/path/to/policy.json",
+               "--", "npx", "-y", "your-mcp-server"]
+    }
+  }
+}

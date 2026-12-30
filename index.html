@@ -10,6 +10,24 @@
 <main>
 <section><h2>How people use it</h2><p>Run a sample first so you can see a block happen. Then paste a real log, adjust the caps, and check the approval queue - those are the calls a person should look at.</p></section>
 
+<section id="settings"><h2>Settings</h2>
+<div class="grid">
+<label>Theme <select id="optTheme"><option>system</option><option>light</option><option>dark</option></select></label>
+<label>Density <select id="optDensity"><option>comfortable</option><option>compact</option></select></label>
+<label>Default policy on load <select id="optDefaultPolicy"><option value="last">last used</option><option value="builtin">built-in</option></select></label>
+<label>Redaction level <select id="optRedaction"><option value="pii">secrets + personal data</option><option value="secrets">secrets only</option><option value="off">off</option></select></label>
+<label>Export format <select id="optExport"><option>json</option><option>jsonl</option><option>csv</option><option value="cef">CEF for SIEM (premium)</option></select></label>
+<label>Report language <select id="optLang"><option value="en">English</option><option value="hi">Hindi</option><option value="es">Spanish</option></select></label>
+<label>Approval expiry (minutes) <input id="optTtl" type="number" value="15" min="1"></label>
+<label>Budget / user / day <input id="budgetUser" type="number" placeholder="no cap"></label>
+<label>Budget / tool / day <input id="budgetTool" type="number" placeholder="no cap"></label>
+<label>Budget / day <input id="budgetDay" type="number" placeholder="no cap"></label>
+</div>
+<div class="row"><input id="profileName" placeholder="Option profile name (premium)" style="flex:2">
+<button id="saveProfile">Save profile</button><select id="profiles" style="flex:2"></select>
+<button id="loadProfile">Load profile</button></div>
+<p class="hint" id="settingsMsg">Settings save in this browser only.</p></section>
+
 <section id="audit"><h2>1. Tool calls</h2>
 <div class="row" id="samples"></div>
 <textarea id="input" rows="11" spellcheck="false" aria-label="Tool calls JSON"></textarea>
@@ -35,12 +53,18 @@
 <button id="run" class="primary big">Run audit</button>
 <div id="risk"></div><div id="chart"></div><div id="stats" class="stats"></div>
 <div class="row"><input id="search" placeholder="Search tool / reason / provenance…" style="flex:2">
-<select id="filter" style="flex:1"><option value="">All verdicts</option><option>allow</option><option>approve</option><option>block</option></select></div>
+<select id="filter" style="flex:1"><option value="">All verdicts</option><option>allow</option><option>approve</option><option>block</option></select>
+<select id="filterSource" style="flex:1"><option value="">All sources</option><option>user</option><option>agent</option><option>untrusted</option></select>
+<input id="filterUser" placeholder="User" style="flex:1">
+<select id="sortBy" style="flex:1"><option value="index">Sort: order</option><option value="cost">Sort: cost</option><option value="tool">Sort: tool</option><option value="risk">Sort: risk</option></select>
+<select id="groupBy" style="flex:1"><option value="none">Group: none</option><option>session</option><option>user</option><option>tool</option><option>verdict</option></select>
+<label style="flex:1"><input type="checkbox" id="showQuiet" checked style="width:auto"> Show quiet tools</label></div>
 <div id="anomalies"></div><div id="sessions"></div><div id="results"></div>
 <div class="row"><button id="exportSummary">Export summary report (free)</button><button id="printReport">Print report / save PDF</button>
 <button id="exportAudit">Export full report + audit log (premium)</button></div></section>
 
-<section id="approvals"><h2>4. Approval queue</h2><p class="hint">Calls needing a human. Approve or reject — decisions end up in the audit export.</p><div id="queue"><p>Run an audit first.</p></div><p id="queueMsg" class="hint"></p></section>
+<section id="approvals"><h2>4. Approval queue</h2><p class="hint">Calls needing a human. Approve or reject — decisions end up in the audit export.</p><div class="row"><button id="bulkApprove">Approve all (premium)</button><button id="bulkReject">Reject all (premium)</button></div>
+<div id="queue"><p>Run an audit first.</p></div><p id="queueMsg" class="hint"></p></section>
 
 <section><h2>Compliance mapping (premium)</h2><p>SOC 2 (CC6.1, CC6.6, CC7.2, CC8.1) and HIPAA (164.312) control mapping with evidence notes, in the premium full report. It's a mapping aid for reviewers, not a certification.</p><button id="complianceBtn">Preview compliance mapping (premium)</button><div id="compliance"></div></section>
 
@@ -66,10 +90,13 @@
 <tr><td>Team use (shared policy + licence)</td><td>—</td><td>yes</td></tr>
 <tr><td>Approval queue + decision log</td><td>yes</td><td>yes</td></tr>
 <tr><td>Policy builder, saved policies, anomaly detection</td><td>yes</td><td>yes</td></tr>
-<tr><td>SOC 2 / HIPAA compliance mapping in report</td><td>—</td><td>yes</td></tr></table>
+<tr><td>SOC 2 / HIPAA compliance mapping in report</td><td>—</td><td>yes</td></tr>
+<tr><td>SIEM export (CEF), bulk approvals, option profiles</td><td>—</td><td>yes</td></tr>
+<tr><td>Settings, per-tool options, filter/sort/group, budgets</td><td>yes</td><td>yes</td></tr></table>
 <p>One-time payment, no subscription. Paste the key here, or pass it to the CLI with --licence.</p>
 <input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"><button id="activate" class="primary">Activate premium</button><p id="licenceMsg"></p></section>
 
+<section><h2>Docs</h2><p>Policy, proxy, options and premium notes are in the <a href="docs/index.md">docs folder</a> in the repo, with examples for Claude Desktop, Cursor, LangGraph and OpenAI tools.</p></section>
 <section><h2>Questions</h2>
 <details><summary>Does my data leave my machine?</summary><p>No. The web app and CLI run locally. No account, no server, no telemetry in this build.</p></details>
 <details><summary>Is this proof my agent is safe?</summary><p>No — it's rules plus a log, nothing smarter. It blocks what your policy forbids and escalates untrusted-source calls; it cannot judge intent inside an allowed tool.</p></details>

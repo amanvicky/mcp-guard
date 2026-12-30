@@ -1,0 +1,3 @@
+{"policy": "examples/policy.json", "audit": "audit.jsonl",
+ "approvals": "approvals.txt", "approve_timeout": 120,
+ "upstream": "http://127.0.0.1:8000/mcp", "port": 8765}

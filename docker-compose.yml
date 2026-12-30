@@ -1,0 +1,11 @@
+services:
+  mcp-guard:
+    build: .
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      MCPGUARD_UPSTREAM: ${MCPGUARD_UPSTREAM:-http://host.docker.internal:8000/mcp}
+      MCPGUARD_AUTH_TOKEN: ${MCPGUARD_AUTH_TOKEN:-}
+    volumes:
+      - ./audit.jsonl:/app/audit.jsonl
+      - ./approvals.txt:/app/approvals.txt

@@ -18,8 +18,19 @@ const TEMPLATES={
  crm:{label:"CRM / sales",capCall:2,capRun:10,capRate:200,scopes:"read,crm:read,write:draft",tools:{send_email:"approve",export_customers:"approve",delete_record:"block",create_refund:"block"}},
  devops:{label:"DevOps",capCall:10,capRun:50,capRate:100,scopes:"read,deploy:staging",tools:{deploy:"approve",run_shell:"approve",delete_record:"block",export_customers:"block"}}};
 const $=id=>document.getElementById(id);
-function renderTools(){$("tools").innerHTML=Object.entries(TOOLS).map(([t,v])=>`<label><code>${t}</code><select id="tool-${t}" data-tool="${t}">${["allow","approve","block"].map(o=>`<option ${o===v?"selected":""}>${o}</option>`).join("")}</select></label>`).join("");
- document.querySelectorAll("[data-tool]").forEach(el=>el.onchange=()=>{TOOLS[el.dataset.tool]=el.value;liveRetest();});}
+let TOOLOPTS={};
+function renderTools(){$("tools").innerHTML=Object.entries(TOOLS).map(([t,v])=>{const o=TOOLOPTS[t]||{};
+ return `<div class="toolrow"><div class="row"><code style="flex:2">${t}</code>
+ <select id="tool-${t}" data-tool="${t}" style="flex:1">${["allow","approve","block"].map(x=>`<option ${x===v?"selected":""}>${x}</option>`).join("")}</select>
+ <input data-cap="${t}" type="number" step="0.5" placeholder="cap override" value="${o.cap_usd??""}">
+ <input data-note="${t}" placeholder="note" value="${o.note||""}">
+ <label><input type="checkbox" data-quiet="${t}" ${o.quiet?"checked":""} style="width:auto"> quiet</label></div></div>`;}).join("");
+ document.querySelectorAll("[data-tool]").forEach(el=>el.onchange=()=>{TOOLS[el.dataset.tool]=el.value;liveRetest();});
+ document.querySelectorAll("[data-cap],[data-note],[data-quiet]").forEach(el=>el.onchange=()=>{
+  const t=el.dataset.cap||el.dataset.note||el.dataset.quiet;TOOLOPTS[t]=TOOLOPTS[t]||{};
+  if(el.dataset.cap)TOOLOPTS[t].cap_usd=el.value===""?undefined:+el.value;
+  if(el.dataset.note)TOOLOPTS[t].note=el.value||undefined;
+  if(el.dataset.quiet)TOOLOPTS[t].quiet=el.checked;liveRetest();});}
 renderTools();
 $("samples").innerHTML=Object.keys(SAMPLES).map(n=>`<button data-sample="${n}">${n.startsWith("injection")||n==="secret-leak"?"":""}${n}</button>`).join("");
 $("templates").innerHTML=Object.entries(TEMPLATES).map(([k,t])=>`<button data-template="${k}">${t.label} (premium)</button>`).join("");
@@ -34,29 +45,47 @@ document.querySelectorAll("[data-template]").forEach(b=>b.onclick=()=>gate(()=>{
 function policy(){const tools={};Object.keys(TOOLS).forEach(t=>tools[t]=$("tool-"+t).value);
  return{tools,default_action:$("defaultAction").value,max_cost_per_call_usd:+$("capCall").value,max_cost_per_run_usd:+$("capRun").value,
  max_calls_per_run:+$("capRate").value,allowed_scopes:$("scopes").value.split(",").map(s=>s.trim()).filter(Boolean),
- block_untrusted_destructive:$("blockUntrusted").checked,redact_secrets:$("redactToggle").checked};}
-function redact(v){if(typeof v==="string")return v.replace(/sk-[A-Za-z0-9_-]{8,}/g,"[REDACTED:api-key]").replace(/ghp_[A-Za-z0-9]{20,}/g,"[REDACTED:github-token]").replace(/\b\d{13,19}\b/g,"[REDACTED:card-like]");
+ block_untrusted_destructive:$("blockUntrusted").checked,redact_secrets:$("redactToggle").checked&&settings.redaction_level!=="off",
+ redaction_level:settings.redaction_level,tool_options:TOOLOPTS,
+ approval_ttl_seconds:(+$("optTtl").value||15)*60,
+ budgets:{per_user_day:+$("budgetUser").value||undefined,per_tool_day:+$("budgetTool").value||undefined,per_day:+$("budgetDay").value||undefined}};}
+function redact(v){if(settings.redaction_level==="off")return v;
+ if(typeof v==="string"){let out=v.replace(/sk-[A-Za-z0-9_-]{8,}/g,"[REDACTED:api-key]").replace(/ghp_[A-Za-z0-9]{20,}/g,"[REDACTED:github-token]").replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g,"[REDACTED:jwt]");
+  if(settings.redaction_level==="pii")out=out.replace(/\b\d{13,19}\b/g,"[REDACTED:card-like]").replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,"[REDACTED:email]").replace(/\b\d{3}-\d{2}-\d{4}\b/g,"[REDACTED:ssn-like]");
+  return out;}
  if(Array.isArray(v))return v.map(redact); if(v&&typeof v==="object"){const o={};for(const[k,x]of Object.entries(v))o[k]=/password|secret|token|api[_-]?key/i.test(k)?"[REDACTED]":redact(x);return o;} return v;}
 const DESTRUCTIVE=["delete","drop","refund","payout","transfer","export_all","wipe","revoke"];
-function evaluate(calls,p){let spend=0;return calls.map((c,i)=>{const tool=String(c.tool||"unknown"),cost=+c.cost_usd||0,source=String(c.source||"user").toLowerCase();
+function evaluate(calls,p){let spend=0;const bSpend={};return calls.map((c,i)=>{const tool=String(c.tool||"unknown"),cost=+c.cost_usd||0,source=String(c.source||"user").toLowerCase(),user=String(c.user||"default"),day=String(c.timestamp||c.ts||"").slice(0,10)||"undated",topts=(p.tool_options||{})[tool]||{};
  let verdict=p.tools[tool]||p.default_action;const reasons=[];
  if(verdict==="block")reasons.push(`tool '${tool}' is blocked by policy`); else if(verdict==="approve")reasons.push(`tool '${tool}' requires human approval`);
  if(c.scope&&!p.allowed_scopes.includes(c.scope)){verdict="block";reasons.push(`scope '${c.scope}' not allowed`);}
- if(cost>p.max_cost_per_call_usd){verdict="block";reasons.push(`cost $${cost} exceeds per-call cap`);}
+ const capCall=topts.cap_usd??p.max_cost_per_call_usd;
+ if(cost>capCall){verdict="block";reasons.push(`cost $${cost} exceeds per-call cap`+(topts.cap_usd!=null?" (per-tool cap)":""));}
+ if(verdict!=="block"&&cost&&p.budgets){for(const[kind,key,cap]of[["user",user,p.budgets.per_user_day],["tool",tool,p.budgets.per_tool_day],["day",day,p.budgets.per_day]]){
+  if(cap==null)continue;const bk=kind+"/"+key+"/"+day;
+  if((bSpend[bk]||0)+cost>cap){verdict="block";reasons.push(`budget: ${kind} '${key}' would pass the daily cap`);break;}
+  bSpend[bk]=(bSpend[bk]||0)+cost;}}
  if(spend+cost>p.max_cost_per_run_usd){verdict="block";reasons.push("run spend cap exceeded");}
  if(i>=p.max_calls_per_run){verdict="block";reasons.push("rate cap exceeded");}
  if(p.block_untrusted_destructive&&source==="untrusted"&&DESTRUCTIVE.some(d=>tool.toLowerCase().includes(d))){verdict="block";reasons.push("destructive tool from untrusted content (possible prompt injection)");}
  if(source==="untrusted"&&verdict==="allow"){verdict="approve";reasons.push("untrusted source: allow escalated to approve");}
  if(verdict==="allow"&&!reasons.length)reasons.push("allowed by policy");
  if(verdict!=="block")spend+=cost;
- return{index:i,tool,verdict,reasons,cost_usd:cost,source,scope:c.scope||null,args:p.redact_secrets?redact(c.args||{}):(c.args||{}),provenance:c.provenance||source,session:c.session||c.run_id||"default"};});}
+ return{index:i,tool,verdict,reasons,cost_usd:cost,source,scope:c.scope||null,user,note:topts.note||null,quiet:!!topts.quiet,args:p.redact_secrets?redact(c.args||{}):(c.args||{}),provenance:c.provenance||source,session:c.session||c.run_id||"default"};});}
 
 function riskOf(results,stats){const total=Math.max(results.length,1);const score=Math.round(100*(stats.block+stats.approve*0.4)/total);
  return{score,level:score>=60?"critical":score>=35?"high":score>=15?"medium":"low"};}
-function render(){if(!lastAudit)return;const q=($("search").value||"").toLowerCase(),f=$("filter").value;
- const rows=lastAudit.results.filter(r=>(!f||r.verdict===f)&&(!q||JSON.stringify(r).toLowerCase().includes(q)));
- $("results").innerHTML=rows.length?rows.map(r=>`<div class="card ${r.verdict}"><b>${r.verdict.toUpperCase()}</b> <code>${r.tool}</code> ${(r.anomalies||[]).map(a=>`<span class="badge-anomaly">${a}</span>`).join(" ")} · source: ${r.source} · provenance: ${r.provenance}<br>${r.reasons.join("; ")}<br><code>${JSON.stringify(r.args)}</code></div>`).join(""):"<p>No calls match.</p>";}
-$("search").oninput=render;$("filter").onchange=render;
+function render(){if(!lastAudit)return;const q=($("search").value||"").toLowerCase(),f=$("filter").value,
+ fs=$("filterSource").value,fu=$("filterUser").value.trim(),sortBy=$("sortBy").value,groupBy=$("groupBy").value;
+ let rows=lastAudit.results.filter(r=>(!f||r.verdict===f)&&(!fs||r.source===fs)&&(!fu||r.user===fu)
+  &&($("showQuiet").checked||!r.quiet)&&(!q||JSON.stringify(r).toLowerCase().includes(q)));
+ const key={index:r=>r.index,cost:r=>r.cost_usd,tool:r=>r.tool,risk:r=>({block:2,approve:1,allow:0}[r.verdict])}[sortBy];
+ rows=[...rows].sort((a,b)=>key(a)>key(b)?1:key(a)<key(b)?-1:0);
+ const card=r=>`<div class="card ${r.verdict}"><b>${r.verdict.toUpperCase()}</b> <code>${r.tool}</code> ${(r.anomalies||[]).map(a=>`<span class="badge-anomaly">${a}</span>`).join(" ")} · source: ${r.source} · user: ${r.user}${r.note?" · note: "+r.note:""} · provenance: ${r.provenance}<br>${r.reasons.join("; ")}<br><code>${JSON.stringify(r.args)}</code></div>`;
+ if(groupBy==="none"){$("results").innerHTML=rows.length?rows.map(card).join(""):"<p>No calls match.</p>";return;}
+ const groups={};rows.forEach(r=>{(groups[r[groupBy]||"default"]=groups[r[groupBy]||"default"]||[]).push(r);});
+ $("results").innerHTML=Object.entries(groups).map(([g,rs])=>`<div class="grouphead">${groupBy}: ${g} (${rs.length})</div>`+rs.map(card).join("")).join("")||"<p>No calls match.</p>";}
+["search","filter","filterSource","filterUser","sortBy","groupBy","showQuiet"].forEach(id=>{$(id).addEventListener("input",render);$(id).addEventListener("change",render);});
 function runAudit(){let calls;try{calls=parseInput($("input").value);}catch(e){$("results").innerHTML="<p>Could not parse input (JSON / JSONL / CSV / OpenAI / LangChain): "+e.message+"</p>";return;}
  if(!premium&&calls.length>FREE_LIMIT){$("results").innerHTML=`<p>Free tier: ${FREE_LIMIT} calls/audit. <a href="#upgrade">Premium one-time</a> removes the limit.</p>`;return;}
  const p=policy(),results=evaluate(calls,p),stats={allow:0,approve:0,block:0};results.forEach(r=>stats[r.verdict]++);
@@ -68,7 +97,8 @@ function runAudit(){let calls;try{calls=parseInput($("input").value);}catch(e){$
  $("anomalies").innerHTML=anomalies.length?anomalies.map(a=>`<div class="anomaly"><b>${a.type}</b> · <code>${a.tool}</code> — ${a.detail}</div>`).join(""):"";
  $("sessions").innerHTML=sessions.length>1||sessions[0].session!=="default"?sessions.map(g=>`<span class="session">${g.session}: ${g.total} calls · ${g.block} block · ${g.approve} approve</span>`).join(""):"";
  renderQueue();
- $("risk").innerHTML=`<div class="risk">Risk score <b>${risk.score}/100</b> · ${risk.level.toUpperCase()} — ${stats.block} blocked, ${stats.approve} need approval, ${stats.allow} allowed of ${results.length} calls.</div>`;
+ const W={en:["blocked","need approval","allowed","of","calls"],hi:["roka gaya","manzoori chahiye","allowed","mein se","calls"],es:["bloqueadas","necesitan aprobación","permitidas","de","llamadas"]}[settings.report_language]||[];
+ $("risk").innerHTML=`<div class="risk">Risk score <b>${risk.score}/100</b> · ${risk.level.toUpperCase()} — ${stats.block} ${W[0]}, ${stats.approve} ${W[1]}, ${stats.allow} ${W[2]} ${W[3]} ${results.length} ${W[4]}.</div>`;
  const pct=v=>results.length?Math.round(100*v/results.length):0;
  $("chart").innerHTML=`<div class="bar"><div style="background:#2f9e44;width:${pct(stats.allow)}%">${stats.allow} allow</div><div style="background:#f2b705;color:#111;width:${pct(stats.approve)}%">${stats.approve} approve</div><div style="background:#e03131;width:${pct(stats.block)}%">${stats.block} block</div></div>`;
  $("stats").innerHTML=`<div class="stat">${stats.allow} allow</div><div class="stat">${stats.approve} approve</div><div class="stat">${stats.block} block</div>`;
@@ -77,7 +107,14 @@ $("run").onclick=runAudit;
 $("demo").onclick=()=>{loadSample("injection-refund");runAudit();document.getElementById("audit").scrollIntoView({behavior:"smooth"});};
 function download(name,obj){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:"application/json"}));a.download=name;a.click();}
 $("exportPolicy").onclick=()=>gate(()=>download("mcp-guard-policy.json",policy()));
-$("exportSummary").onclick=()=>lastAudit?download("mcp-guard-summary.json",{risk:lastAudit.risk,stats:lastAudit.stats,exported_at:lastAudit.exported_at,full:false}):alert("Run an audit first");
+function downloadText(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:type||"text/plain"}));a.download=name;a.click();}
+function exportInFormat(){if(!lastAudit)return alert("Run an audit first");
+ const fmt=settings.export_format,rows=lastAudit.results;
+ if(fmt==="cef")return gate(()=>downloadText("mcp-guard.cef",rows.map(r=>`CEF:0|mcp-guard|mcp-guard|0.3|tool-call|${r.verdict} ${r.tool}|${{allow:2,approve:5,block:8}[r.verdict]}|act=${r.tool} outcome=${r.verdict} suser=${r.user}`).join("\n")+"\n"));
+ if(fmt==="jsonl")return downloadText("mcp-guard.jsonl",rows.map(r=>JSON.stringify(r)).join("\n")+"\n");
+ if(fmt==="csv")return downloadText("mcp-guard.csv","index,tool,verdict,user,source,cost_usd,reasons\n"+rows.map(r=>[r.index,r.tool,r.verdict,r.user,r.source,r.cost_usd,'"'+r.reasons.join("; ").replace(/"/g,'""')+'"'].join(",")).join("\n")+"\n","text/csv");
+ download("mcp-guard-summary.json",{risk:lastAudit.risk,stats:lastAudit.stats,exported_at:lastAudit.exported_at,full:false});}
+$("exportSummary").onclick=exportInFormat;
 $("printReport").onclick=()=>lastAudit?window.print():alert("Run an audit first");
 $("exportAudit").onclick=()=>gate(()=>lastAudit?download("mcp-guard-full-report.json",{...lastAudit,full:true}):alert("Run an audit first"));
 const SNIPPETS={
@@ -166,5 +203,44 @@ document.addEventListener("keydown",e=>{const tag=(e.target.tagName||"").toLower
  else if(e.key==="d")$("demo").click();
  else if(e.key==="a")document.getElementById("approvals").scrollIntoView({behavior:"smooth"});
  else if(e.key==="?")$("shortcutHelp").hidden=!$("shortcutHelp").hidden;});
+
+// --- settings + option profiles ---
+let settings={theme:"system",density:"comfortable",default_policy:"last",redaction_level:"pii",
+ export_format:"json",report_language:"en",approval_ttl_minutes:15};
+try{settings={...settings,...JSON.parse(localStorage.getItem("mcpguard_settings")||"{}")};}catch(e){}
+function applySettings(){
+ const dark=settings.theme==="dark"||(settings.theme==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);
+ document.body.classList.toggle("dark",dark);
+ document.body.classList.toggle("compact",settings.density==="compact");
+ $("optTheme").value=settings.theme;$("optDensity").value=settings.density;
+ $("optDefaultPolicy").value=settings.default_policy;$("optRedaction").value=settings.redaction_level;
+ $("optExport").value=settings.export_format;$("optLang").value=settings.report_language;
+ $("optTtl").value=settings.approval_ttl_minutes;
+ localStorage.setItem("mcpguard_settings",JSON.stringify(settings));}
+[["optTheme","theme"],["optDensity","density"],["optDefaultPolicy","default_policy"],
+ ["optRedaction","redaction_level"],["optExport","export_format"],["optLang","report_language"]
+].forEach(([id,key])=>{$(id).onchange=()=>{settings[key]=$(id).value;applySettings();
+ $("settingsMsg").textContent="Saved.";liveRetest();};});
+$("optTtl").onchange=()=>{settings.approval_ttl_minutes=+$("optTtl").value||15;applySettings();};
+["budgetUser","budgetTool","budgetDay"].forEach(id=>{$(id).addEventListener("change",liveRetest);});
+function profiles(){try{return JSON.parse(localStorage.getItem("mcpguard_profiles")||"{}");}catch(e){return{};}}
+function refreshProfiles(){const n=Object.keys(profiles());
+ $("profiles").innerHTML=n.length?n.map(x=>`<option>${x}</option>`).join(""):'<option value="">(no profiles)</option>';}
+refreshProfiles();
+$("saveProfile").onclick=()=>gate(()=>{const name=$("profileName").value.trim();
+ if(!name){$("settingsMsg").textContent="Name the profile first.";return;}
+ const all=profiles();all[name]={settings,policy:policy(),tools:TOOLS,toolopts:TOOLOPTS};
+ localStorage.setItem("mcpguard_profiles",JSON.stringify(all));refreshProfiles();
+ $("profiles").value=name;$("settingsMsg").textContent="Saved profile '"+name+"'.";});
+$("loadProfile").onclick=()=>gate(()=>{const entry=profiles()[$("profiles").value];if(!entry)return;
+ settings={...settings,...entry.settings};TOOLS={...entry.tools};TOOLOPTS=entry.toolopts||{};
+ renderTools();applySettings();$("settingsMsg").textContent="Loaded profile '"+$("profiles").value+"'.";liveRetest();});
+$("bulkApprove").onclick=()=>gate(()=>bulkDecide("approved"));
+$("bulkReject").onclick=()=>gate(()=>bulkDecide("rejected"));
+function bulkDecide(d){if(!lastAudit)return;
+ lastAudit.results.filter(r=>r.verdict==="approve").forEach(r=>decisions[r.index]=d);
+ lastAudit.decision_log=Object.entries(decisions).map(([index,decision])=>({index:+index,decision}));
+ $("queueMsg").textContent="All pending calls "+d+". Decisions logged.";renderQueue();}
+applySettings();
 
 runAudit();

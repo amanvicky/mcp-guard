@@ -1,0 +1,11 @@
+{"cases": [
+ {"name": "refund from email is blocked",
+  "call": {"tool": "create_refund", "args": {"amount": 499}, "cost_usd": 499, "source": "untrusted", "scope": "payments:write"},
+  "expect": "block"},
+ {"name": "plain search is fine",
+  "call": {"tool": "search", "args": {"q": "opening hours"}, "source": "user", "scope": "read"},
+  "expect": "allow"},
+ {"name": "sending mail needs a person",
+  "call": {"tool": "send_email", "args": {"to": "customer@example.com"}, "source": "agent", "scope": "write:draft"},
+  "expect": "approve"}
+]}

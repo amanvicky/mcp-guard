@@ -24,11 +24,20 @@ Exit code is 1 when something gets blocked, so you can put it in CI. JSON, JSONL
 `proxy.py` sits between an MCP client and server over stdio. It forwards JSON-RPC both ways, but checks `tools/call` first. Blocked calls never reach the server - the client gets an error back instead. Calls marked approve wait for a yes/no on stderr... actually on a control file, see proxy.py header. Every decision goes to `audit.jsonl`.
 
     python3 proxy.py --policy policy.json -- python3 your_mcp_server.py
+    python3 http_proxy.py --upstream http://127.0.0.1:8000/mcp --port 8765
+
+Both proxies write a hash-chained `audit.jsonl`. `mcpguard.py
+--verify-chain audit.jsonl` tells you if an old line was edited,
+`--replay` re-checks the log under today's policy. Rules can also be
+written as lines (`--rules examples/rules.txt`), budgets cap spend
+per user/tool/day, and `--attacks` runs the 24 hand-written cases.
+Docs and examples are in `docs/` and `examples/`. Docker and
+`install.sh` are there if you want them.
 
 ## Free / premium
 
-Free: audits up to 100 calls, policy builder, approval queue, samples, summary report, CLI, proxy.
-Premium (one-time, no subscription): unlimited audits, template policies (finance, support inbox, CRM, devops), full report with SOC 2 / HIPAA mapping notes, policy and audit export, team roles.
+Free: audits up to 100 calls, policy builder, approval queue, samples, attack library, settings and per-tool options, summary report, CLI, both proxies.
+Premium (one-time, no subscription): unlimited audits, template policies (finance, support inbox, CRM, devops), full report with SOC 2 / HIPAA mapping notes, policy/audit/SIEM export, team roles, bulk approvals, saved option profiles.
 
 Paste the licence key in the page, or pass `--licence` to the CLI.
 
@@ -41,4 +50,4 @@ This is a set of rules, not a model. If your policy allows `send_email`, it won'
     python3 -m unittest discover -s tests -v
     python3 bench.py
 
-Bench is 8 hand-written cases - a sanity check, not a result. Notes in CHANGELOG.md.
+Bench is hand-written cases - a sanity check, not a result. See BENCHMARK.md.

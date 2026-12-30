@@ -31,3 +31,10 @@ kbd{background:#eee;border:1px solid #ccc;border-bottom-width:2px;border-radius:
 footer{color:#666;font-size:14px;border-top:1px solid #ddd}
 @media(max-width:640px){h1{font-size:27px}}
 @media print{button,.row{display:none}}
+body.dark{background:#191919;color:#e6e2d8}body.dark .card,body.dark .stat,body.dark .risk,body.dark .queue-card,body.dark .anomaly,body.dark .session{background:#222}
+body.dark textarea,body.dark input,body.dark select{background:#222;color:#e6e2d8;border-color:#555}
+body.dark button,body.dark .btn{background:#2c2c2c;color:#e6e2d8;border-color:#555}
+body.dark pre{background:#222;border-color:#444}body.dark .sub,body.dark .hint{color:#aaa}
+body.compact{font-size:14px;line-height:1.4}body.compact section{padding:10px 0}body.compact .card{padding:5px 9px;margin:4px 0}
+.toolrow{border-bottom:1px solid #ddd;padding:6px 0}.toolrow .row input,.toolrow .row select{width:auto;flex:1}
+.grouphead{font-weight:650;margin:14px 0 4px}
