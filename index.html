@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCP Guard — permission proxy & audit vault for AI agents</title><link rel="stylesheet" href="style.css"></head>
+<body><header><h1>🛡 MCP Guard</h1><p>Your AI agent has API keys. One poisoned email can refund, export, or delete. MCP Guard checks every tool call against your policy — locally, before it runs.</p>
+<p class="price">Free to download & use · <b>Premium $199 once</b> · no monthly fee, ever</p>
+<span id="tier" class="badge">FREE TIER</span></header>
+<main>
+<section><h2>1. Tool calls</h2>
+<div class="row"><button data-sample="benign">Benign sample</button><button data-sample="injection-refund">⚠ Injection: refund</button>
+<button data-sample="injection-export">⚠ Injection: export</button><button data-sample="runaway-loop">Runaway loop</button></div>
+<textarea id="input" rows="12" spellcheck="false"></textarea>
+<label>Import log file <input type="file" id="file" accept=".json"></label></section>
+<section><h2>2. Policy</h2><div id="tools"></div>
+<label>Max $ / call <input id="capCall" type="number" value="5" step="0.5"></label>
+<label>Max $ / run <input id="capRun" type="number" value="25" step="1"></label>
+<label>Max calls / run <input id="capRate" type="number" value="200"></label>
+<label>Allowed scopes (comma) <input id="scopes" value="read,write:draft"></label>
+<button id="exportPolicy">Export policy JSON 🔒 Premium</button></section>
+<section><h2>3. Audit</h2><button id="run" class="primary">Run audit</button>
+<div id="stats" class="stats"></div><div id="results"></div>
+<button id="exportAudit">Export audit JSON 🔒 Premium</button></section>
+<section id="upgrade"><h2>Premium — $199 one-time</h2>
+<ul><li>Unlimited audits (free: 100 calls/audit)</li><li>Policy export/import for CI & team</li><li>Audit vault export with provenance</li><li>Own it forever. No subscription. Local-first, your keys never leave your machine.</li></ul>
+<p>Pay once, receive licence key, paste it here:</p>
+<input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"><button id="activate">Activate premium</button>
+<p id="licenceMsg"></p></section>
+</main><footer>Local-first · BYOK · zero server cost · audits recorded/proposed calls; put the CLI in CI or your agent loop for inline gating.</footer>
+<script src="app.js"></script></body></html>
