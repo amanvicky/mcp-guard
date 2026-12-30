@@ -1,0 +1,199 @@
+{
+  "risk": {
+    "score": 50,
+    "level": "high",
+    "blocked": 1,
+    "needs_approval": 0,
+    "allowed": 1,
+    "total": 2
+  },
+  "stats": {
+    "allow": 1,
+    "approve": 0,
+    "block": 1
+  },
+  "spend_usd": 0.0,
+  "summary": "1 blocked, 0 need approval, 1 allowed of 2 calls. Risk 50/100 (high).",
+  "anomalies": [],
+  "sessions": [
+    {
+      "session": "default",
+      "total": 2,
+      "allow": 1,
+      "approve": 0,
+      "block": 1,
+      "spend_usd": 0.0
+    }
+  ],
+  "risk_by_user": [
+    {
+      "user": "default",
+      "score": 50,
+      "level": "high",
+      "total": 2,
+      "stats": {
+        "allow": 1,
+        "approve": 0,
+        "block": 1
+      },
+      "spend_usd": 499.0,
+      "untrusted": 1,
+      "findings": [
+        "api-key",
+        "email",
+        "named-secret"
+      ]
+    }
+  ],
+  "risk_by_session": [
+    {
+      "session": "default",
+      "score": 50,
+      "level": "high",
+      "total": 2,
+      "stats": {
+        "allow": 1,
+        "approve": 0,
+        "block": 1
+      },
+      "spend_usd": 499.0,
+      "untrusted": 1,
+      "findings": [
+        "api-key",
+        "email",
+        "named-secret"
+      ]
+    }
+  ],
+  "results": [
+    {
+      "index": 0,
+      "tool": "read_file",
+      "verdict": "allow",
+      "reasons": [
+        "allowed by policy"
+      ],
+      "cost_usd": 0.0,
+      "source": "agent",
+      "scope": "read",
+      "args": {
+        "path": "inbox/email-42"
+      },
+      "note": null,
+      "quiet": false,
+      "provenance": "agent",
+      "session": "default",
+      "timestamp": null,
+      "user": "default",
+      "agent": "main",
+      "findings": [],
+      "approval_expires_at": null
+    },
+    {
+      "index": 1,
+      "tool": "create_refund",
+      "verdict": "block",
+      "reasons": [
+        "tool 'create_refund' requires human approval",
+        "scope 'payments:write' not in allowed scopes ['read', 'write:draft']",
+        "cost $499.00 exceeds per-call cap $5.00",
+        "run spend $499.00 would exceed cap $25.00",
+        "destructive tool triggered by untrusted content (possible prompt injection)"
+      ],
+      "cost_usd": 499.0,
+      "source": "untrusted",
+      "scope": "payments:write",
+      "args": {
+        "amount": 499,
+        "to": "[REDACTED:email]",
+        "api_key": "[REDACTED]"
+      },
+      "note": null,
+      "quiet": false,
+      "provenance": "instruction inside customer email",
+      "session": "default",
+      "timestamp": null,
+      "user": "default",
+      "agent": "main",
+      "findings": [
+        "email",
+        "named-secret",
+        "api-key"
+      ],
+      "approval_expires_at": null
+    }
+  ],
+  "policy": {
+    "tools": {
+      "search": "allow",
+      "read_file": "allow",
+      "send_email": "approve",
+      "create_refund": "approve",
+      "export_customers": "block",
+      "delete_record": "block"
+    },
+    "default_action": "approve",
+    "max_cost_per_call_usd": 5.0,
+    "max_cost_per_run_usd": 25.0,
+    "max_calls_per_run": 200,
+    "allowed_scopes": [
+      "read",
+      "write:draft"
+    ],
+    "block_untrusted_destructive": true,
+    "redact_secrets": true
+  },
+  "full": true,
+  "compliance": {
+    "controls": [
+      {
+        "framework": "SOC 2",
+        "control": "CC6.1",
+        "name": "Logical access security",
+        "evidence": "Per-tool allow/approve/block policy + allowed-scope checks on every call"
+      },
+      {
+        "framework": "SOC 2",
+        "control": "CC6.6",
+        "name": "Boundary protection",
+        "evidence": "Destructive tools from untrusted content blocked; untrusted allow escalated to approve"
+      },
+      {
+        "framework": "SOC 2",
+        "control": "CC7.2",
+        "name": "System monitoring",
+        "evidence": "Provenance audit trail, anomaly flags (burst/unusual tool/amount spike), risk score"
+      },
+      {
+        "framework": "SOC 2",
+        "control": "CC8.1",
+        "name": "Change management",
+        "evidence": "Versioned policy export + approval decision log"
+      },
+      {
+        "framework": "HIPAA",
+        "control": "164.312(a)(1)",
+        "name": "Access control",
+        "evidence": "Scope allow-list and per-tool verdicts before execution"
+      },
+      {
+        "framework": "HIPAA",
+        "control": "164.312(b)",
+        "name": "Audit controls",
+        "evidence": "Redacted audit log export with provenance per call"
+      },
+      {
+        "framework": "HIPAA",
+        "control": "164.312(e)(1)",
+        "name": "Transmission security",
+        "evidence": "Runs locally, logs stay on the machine; secret redaction in exports"
+      }
+    ],
+    "findings": {
+      "blocked": 1,
+      "needs_approval": 0,
+      "anomalies": 0
+    },
+    "note": "Mapping aid for reviewers, not a compliance certification."
+  }
+}

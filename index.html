@@ -15,6 +15,14 @@
 <ol class="steps"><li><b>See it block something</b> - the refund sample above.</li><li><b>Check your own log</b> - paste or import it below.</li><li><b>Set the rules</b> - defaults are sensible; prod can be stricter.</li><li><b>Wire it in</b> - proxy in front of your server, or the CLI in CI.</li></ol></section>
 
 
+<section id="evidence"><h2>Evidence, not claims</h2>
+<p>No user counts or logos - there are none to show yet. Instead: snapshots rendered from real engine output on sample data, sample audit and report outputs with secrets redacted, a test report you can re-run (150 tests), and bench numbers with their caveats stated plainly. All of it lives in the <a href="https://github.com/amanvicky/mcp-guard/tree/main/evidence">evidence folder</a> in the repo, and one script regenerates it from the current engine.</p>
+<p><img src="evidence/how-it-works.svg" alt="Diagram: agent calls go through mcp-guard, allow reaches the server, approve waits for a person, block returns an error and the server sees nothing" style="max-width:100%"></p>
+<ul class="plain"><li><a href="https://github.com/amanvicky/mcp-guard/blob/main/evidence/test-report.md">Test report</a> - what the 150 tests cover, file by file.</li>
+<li><a href="https://github.com/amanvicky/mcp-guard/blob/main/evidence/bench-report.md">Bench report</a> - numbers, and why to read them with suspicion.</li>
+<li><a href="https://github.com/amanvicky/mcp-guard/blob/main/evidence/faq-objections.md">Hard questions</a> - including why you should not trust this on my say-so.</li>
+<li><a href="https://github.com/amanvicky/mcp-guard/tree/main/evidence/samples">Sample outputs</a> - audit, report, compliance mapping, incident contents.</li></ul></section>
+
 <section id="checklist"><h2>Getting started</h2><p class="hint">Six small steps. The page ticks them off as you do them - nothing to sign up for.</p><div class="bar" role="img" aria-label="Checklist progress"><div id="checkBar" style="background:#1c6b2a;width:0%"></div></div><p id="checkMsg" class="hint" role="status" aria-live="polite"></p><ol id="checkList" class="steps"></ol></section>
 
 <section id="playground"><h2>Try to get one past it</h2>

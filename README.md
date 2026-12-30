@@ -4,6 +4,21 @@ Small local tool I made after watching an agent follow instructions buried in an
 
 Demo: https://amanvicky.github.io/mcp-guard/ (try the refund sample first)
 
+
+## Evidence
+
+No user counts or testimonials - I do not have any to show yet.
+What exists instead is in `evidence/`: snapshots rendered from real
+engine output on sample data (refund blocked, a support day, the
+attack library, a risk report), a three-frame demo GIF, sample
+audit/report/compliance/incident outputs with secrets redacted, a
+test report (150 tests, run them yourself), a bench report with
+its caveats stated, security notes, and answers to the hard
+questions. Start at `evidence/README.md`, or regenerate the lot
+with `python3 evidence/build_evidence.py`.
+
+![How it sits in the path](evidence/how-it-works.svg)
+
 ## Install
 
     curl -fsSL https://raw.githubusercontent.com/amanvicky/mcp-guard/main/install.sh | sh   # macOS/Linux

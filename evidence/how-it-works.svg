@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="300" viewBox="0 0 980 300" font-family="sans-serif">
+<rect width="980" height="300" fill="#fcfcfa"/>
+<text x="30" y="42" font-size="26" font-weight="bold" fill="#1c1c1c">How mcp-guard sits in the path</text>
+<text x="30" y="70" font-size="16" fill="#5f5f5f">The check happens before the tool runs. Blocked calls never reach the server.</text>
+<g font-size="17" fill="#1c1c1c">
+<rect x="30" y="110" width="170" height="80" fill="white" stroke="#999"/><text x="55" y="145">Agent / MCP</text><text x="70" y="170">client</text>
+<rect x="300" y="110" width="200" height="80" fill="white" stroke="#1c6b2a" stroke-width="2"/><text x="335" y="140">mcp-guard</text><text x="318" y="165" font-size="14">policy + caps + source</text>
+<rect x="610" y="70" width="190" height="60" fill="white" stroke="#999"/><text x="640" y="107">MCP server</text>
+<rect x="610" y="165" width="190" height="60" fill="white" stroke="#999"/><text x="632" y="202">Approval queue</text>
+<rect x="830" y="110" width="120" height="80" fill="white" stroke="#999"/><text x="852" y="145">audit</text><text x="850" y="170">.jsonl</text>
+</g>
+<g stroke="#555" stroke-width="2" fill="none">
+<path d="M200 150 H292"/><path d="M500 135 L602 105"/><path d="M500 170 L602 192"/><path d="M800 150 H822"/>
+</g>
+<g font-size="14" fill="#444">
+<text x="215" y="138">tools/call</text>
+<text x="505" y="105" fill="#1c6b2a">allow</text>
+<text x="505" y="190" fill="#966000">approve first</text>
+<text x="330" y="225" fill="#a52323">block: error back to agent, server sees nothing</text>
+<text x="30" y="272" fill="#5f5f5f">Runs on your machine. Logs stay there. Secrets in arguments are redacted in the log.</text>
+</g></svg>
