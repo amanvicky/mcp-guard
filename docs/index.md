@@ -8,6 +8,8 @@
 - [migration.md](migration.md) - moving to v1.0
 - [troubleshooting.md](troubleshooting.md)
 - [faq.md](faq.md)
+- [mcp-security.md](mcp-security.md) - check the tool call, not just the prompt
+- [prompt-injection-guard.md](prompt-injection-guard.md) - block the call, not just the words
 - [v1.1.md](v1.1.md) - env policies, signed bundles, dry/shadow
 - [v1.2.md](v1.2.md) - gallery, templates, share links, badge, diff, what-if
 - [v1.3.md](v1.3.md) - tour, sample data, recommender, offline
