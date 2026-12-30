@@ -1,13 +1,14 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>mcp-guard - check agent tool calls before they run</title><link rel="stylesheet" href="style.css"><meta name="description" content="Checks AI agent / MCP tool calls against a local policy: allow, approve, or block.">
 <body>
+<a class="skip" href="#audit">Skip to the audit tool</a>
 <header class="hero"><nav><b>mcp-guard</b><span id="tier" class="badge">free tier</span></nav>
 <h1>Check the tool call before your agent runs it.</h1>
 <p class="sub">Agents read email and web pages, then act on what they find. This sits in between: each proposed call gets allow / approve / block from rules you set, with the reason next to it. Runs locally, logs stay here.</p>
 <div class="row"><button id="demo" class="primary big">Run the refund sample</button><a class="btn" href="#audit">Paste my own log</a><a class="btn" href="#upgrade">Premium</a></div>
 <p class="trust">Free up to 100 calls per audit. Premium is one-time. No account, nothing uploaded.</p>
 <ul class="plain"><li>Destructive calls from untrusted content get blocked (refund, export, delete, transfer).</li><li>Spend caps per call and per run, plus a call-rate cap for loops.</li><li>Every verdict keeps its provenance; secrets in args are redacted in the log.</li></ul></header>
-<main>
+<main id="main">
 <section><h2>How people use it</h2><p>Run a sample first so you can see a block happen. Then paste a real log, adjust the caps, and check the approval queue - those are the calls a person should look at.</p></section>
 
 <section id="settings"><h2>Settings</h2>
@@ -26,6 +27,12 @@
 <div class="row"><input id="profileName" placeholder="Option profile name (premium)" style="flex:2">
 <button id="saveProfile">Save profile</button><select id="profiles" style="flex:2"></select>
 <button id="loadProfile">Load profile</button></div>
+<div class="row"><button id="exportProfiles">Export profiles</button>
+<label style="flex:2">Import profiles <input type="file" id="importProfiles" accept=".json"></label>
+<button id="backupBtn">Download backup</button>
+<label style="flex:2">Restore backup <input type="file" id="restoreFile" accept=".json"></label></div>
+<div class="row"><label style="flex:2">Alert rules, one per line (e.g. block&gt;=3)
+<textarea id="alertRules" rows="2" placeholder="block&gt;=3"></textarea></label></div>
 <p class="hint" id="settingsMsg">Settings save in this browser only.</p></section>
 
 <section id="audit"><h2>1. Tool calls</h2>
@@ -51,7 +58,7 @@
 
 <section><h2>3. Audit &amp; risk report</h2>
 <button id="run" class="primary big">Run audit</button>
-<div id="risk"></div><div id="chart"></div><div id="stats" class="stats"></div>
+<div id="risk" role="status" aria-live="polite"></div><div id="chart" role="img" aria-label="Verdict chart"></div><div id="dash"></div><p id="alertOut" class="hint" role="status" aria-live="polite"></p><div id="stats" class="stats"></div>
 <div class="row"><input id="search" placeholder="Search tool / reason / provenance…" style="flex:2">
 <select id="filter" style="flex:1"><option value="">All verdicts</option><option>allow</option><option>approve</option><option>block</option></select>
 <select id="filterSource" style="flex:1"><option value="">All sources</option><option>user</option><option>agent</option><option>untrusted</option></select>
@@ -94,8 +101,18 @@
 <tr><td>SIEM export (CEF), bulk approvals, option profiles</td><td>—</td><td>yes</td></tr>
 <tr><td>Settings, per-tool options, filter/sort/group, budgets</td><td>yes</td><td>yes</td></tr></table>
 <p>One-time payment, no subscription. Paste the key here, or pass it to the CLI with --licence.</p>
-<input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"><button id="activate" class="primary">Activate premium</button><p id="licenceMsg"></p></section>
+<label>Licence key <input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"></label><button id="activate" class="primary">Activate premium</button><p id="licenceMsg"></p></section>
 
+<section><h2>Install</h2>
+<p>One command, then <code>mcp-guard --init</code> writes your first policy.</p>
+<pre># macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/amanvicky/mcp-guard/main/install.sh | sh
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/amanvicky/mcp-guard/main/install.ps1 | iex
+# or with pip, or Docker
+pip install mcp-guard
+docker compose up</pre>
+<p class="hint">Stuck? The install notes in <code>docs/install.md</code> cover the usual errors. Uninstall scripts are in the repo too.</p></section>
 <section><h2>Docs</h2><p>Policy, proxy, options and premium notes are in the <a href="docs/index.md">docs folder</a> in the repo, with examples for Claude Desktop, Cursor, LangGraph and OpenAI tools.</p></section>
 <section><h2>Questions</h2>
 <details><summary>Does my data leave my machine?</summary><p>No. The web app and CLI run locally. No account, no server, no telemetry in this build.</p></details>

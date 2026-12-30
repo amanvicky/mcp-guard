@@ -38,3 +38,15 @@ body.dark pre{background:#222;border-color:#444}body.dark .sub,body.dark .hint{c
 body.compact{font-size:14px;line-height:1.4}body.compact section{padding:10px 0}body.compact .card{padding:5px 9px;margin:4px 0}
 .toolrow{border-bottom:1px solid #ddd;padding:6px 0}.toolrow .row input,.toolrow .row select{width:auto;flex:1}
 .grouphead{font-weight:650;margin:14px 0 4px}
+
+.skip{position:absolute;left:-9999px;top:0;background:#fff;color:#111;padding:8px 12px;z-index:10}
+.skip:focus{left:8px;top:8px}
+#dash svg{max-width:100%;height:auto;display:block;margin:8px 0}
+button,input,select,textarea{min-height:40px}
+@media(max-width:640px){
+ body{font-size:15px}.hero,main,footer{padding:14px}
+ h1{font-size:25px}.row{flex-direction:column;align-items:stretch}
+ .row>*{width:100%}table{display:block;overflow-x:auto}
+ #tools select{width:100%}.grid{grid-template-columns:1fr}
+ button.big{width:100%}pre{font-size:13px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

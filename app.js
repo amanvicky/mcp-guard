@@ -243,4 +243,53 @@ function bulkDecide(d){if(!lastAudit)return;
  $("queueMsg").textContent="All pending calls "+d+". Decisions logged.";renderQueue();}
 applySettings();
 
+
+// --- v1.0: dashboard charts, backup/restore, profile files, alert rules ---
+function svgDash(audit){
+ const esc=x=>String(x).replace(/&/g,"&amp;").replace(/</g,"&lt;");
+ const tools={};audit.results.forEach(r=>tools[r.tool]=(tools[r.tool]||0)+1);
+ const top=Object.entries(tools).sort((a,b)=>b[1]-a[1]).slice(0,5);
+ const peak=Math.max(1,...top.map(t=>t[1]));const W=640;
+ let out=`<svg viewBox="0 0 ${W} ${30+top.length*18}" width="100%" role="img" aria-label="Calls by tool">`;
+ top.forEach(([tool,n],i)=>{const y=8+i*18,w=Math.round((W-240)*n/peak);
+  out+=`<text x="0" y="${y+11}" font-size="12" fill="currentColor">${esc(tool)}</text>`+
+       `<rect x="200" y="${y}" width="${w}" height="11" fill="#555"><title>${esc(tool)}: ${n}</title></rect>`+
+       `<text x="${206+w}" y="${y+11}" font-size="12" fill="currentColor">${n}</text>`;});
+ return out+"</svg>";}
+function checkAlertRules(audit){
+ const lines=($("alertRules").value||"").split("\n").map(x=>x.trim()).filter(Boolean);
+ const fired=[];
+ for(const line of lines){
+  const m=line.match(/^(?:tool=(\S+)\s+)?(block|approve|allow|spend)\s*(>=|>|==)\s*([\d.]+)/);
+  if(!m){fired.push("cannot read rule: "+line);continue;}
+  const rows=audit.results.filter(r=>!m[1]||r.tool===m[1]);
+  const actual=m[2]==="spend"?rows.filter(r=>r.verdict!=="block").reduce((a,r)=>a+(r.cost_usd||0),0)
+                             :rows.filter(r=>r.verdict===m[2]).length;
+  const hit=m[3]===">="?actual>=+m[4]:m[3]===">"?actual>+m[4]:actual===+m[4];
+  if(hit)fired.push(`alert: ${line} (actual ${actual})`);}
+ $("alertOut").textContent=fired.join(" · ");return fired;}
+const _runAudit=runAudit;
+runAudit=function(){_runAudit();if(lastAudit){$("dash").innerHTML=svgDash(lastAudit);checkAlertRules(lastAudit);}};
+$("run").onclick=()=>runAudit();
+$("alertRules").addEventListener("change",()=>{if(lastAudit)checkAlertRules(lastAudit);});
+function download(name,text){const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));a.download=name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),500);}
+$("exportProfiles").onclick=()=>download("mcp-guard-profiles.json",
+ JSON.stringify({profiles:profiles()},null,2));
+$("importProfiles").onchange=e=>{const f=e.target.files[0];if(!f)return;
+ f.text().then(t=>{try{const data=JSON.parse(t);const incoming=data.profiles||data;
+  localStorage.setItem("mcpguard_profiles",JSON.stringify({...profiles(),...incoming}));
+  refreshProfiles();$("settingsMsg").textContent="Profiles imported.";}
+ catch(err){$("settingsMsg").textContent="That file is not a profiles JSON.";}});};
+$("backupBtn").onclick=()=>download("mcp-guard-backup.json",JSON.stringify(
+ {version:"1.0.0",settings,profiles:profiles(),policies:savedPolicies(),tools:TOOLS},null,2));
+$("restoreFile").onchange=e=>{const f=e.target.files[0];if(!f)return;
+ f.text().then(t=>{try{const data=JSON.parse(t);
+  if(data.settings){settings={...settings,...data.settings};applySettings();}
+  if(data.profiles)localStorage.setItem("mcpguard_profiles",JSON.stringify(data.profiles));
+  if(data.policies)localStorage.setItem("mcpguard_policies",JSON.stringify(data.policies));
+  if(data.tools){TOOLS=data.tools;renderTools();}
+  refreshProfiles();refreshSaved();$("settingsMsg").textContent="Backup restored.";liveRetest();}
+ catch(err){$("settingsMsg").textContent="That backup file did not parse.";}});};
 runAudit();

@@ -1,6 +1,21 @@
 # Changelog
 
-## unreleased
+## v1.0.0
+- Installers: one command on macOS/Linux (install.sh) and Windows
+  (install.ps1), pip package (pyproject, mcp-guard / -proxy / -http
+  commands), Docker with healthcheck, uninstall scripts
+- First-run wizard (--init), update check (--check-update)
+- Custom rule plugins (--plugins; tighten-only), multi-server
+  routing (--routes), rate limit per IP/user (--rate-limit, 429)
+- Prometheus metrics (GET /metrics, --metrics), alert rules
+  (--alert-rule, exit 2), scheduled policy tests (--schedule-tests)
+- Backup/restore zip, settings profile import/export (CLI + page)
+- Audit dashboard charts (plain SVG, page + --charts)
+- Accessibility pass: skip link, live regions, labels, 40px targets,
+  reduced motion; mobile layout stacks properly
+- Docs: install, migration, troubleshooting
+
+## unreleased (pre-1.0 work, shipped in v1.0.0)
 - HTTP proxy (http_proxy.py): POST /mcp checked before forwarding, /check, /health, bearer token option
 - Config file + MCPGUARD_* env, rule DSL (--rules), budgets per user/tool/day
 - Simulation/replay, policy test runner, attack library (24 cases, --attacks)

@@ -1,0 +1,5 @@
+[
+  {"match": "search_*", "upstream": "http://127.0.0.1:8001/mcp"},
+  {"match": "crm-server", "upstream": "http://127.0.0.1:8002/mcp"},
+  {"match": "*", "upstream": "http://127.0.0.1:8000/mcp"}
+]

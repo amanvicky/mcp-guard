@@ -18,13 +18,18 @@ import argparse, json, os, sys, time, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcpguard import evaluate, DEFAULT_POLICY, load_config, chain_entries
+from mcpguard import (evaluate, DEFAULT_POLICY, load_config, chain_entries,
+                      Metrics, RateLimiter, route_upstream, load_plugins, apply_plugins)
 from proxy import call_from_params, wait_for_approval
 
 
 class Guard:
     def __init__(self, upstream, policy=None, audit_path="audit.jsonl",
-                 approvals_path="approvals.txt", approve_timeout=120, premium=True):
+                 approvals_path="approvals.txt", approve_timeout=120, premium=True,
+                 routes=None, rate_limit=None, plugins=None):
+        self.routes, self.plugins = routes or [], plugins or []
+        self.metrics = Metrics()
+        self.limiter = RateLimiter(rate_limit, 60) if rate_limit else None
         self.upstream, self.policy = upstream, {**DEFAULT_POLICY, **(policy or {})}
         self.audit_path, self.approvals_path = audit_path, approvals_path
         self.approve_timeout, self.premium = approve_timeout, premium
@@ -40,7 +45,17 @@ class Guard:
     def check(self, params):
         call = call_from_params(params)
         self.history.append(call)
-        return evaluate(self.history, self.policy, premium=self.premium)["results"][-1]
+        audit = evaluate(self.history, self.policy, premium=self.premium)
+        if self.plugins: audit = apply_plugins(audit, self.history, self.plugins)
+        result = audit["results"][-1]
+        self.metrics.record(result)
+        return result
+
+    def upstream_for(self, msg):
+        params = msg.get("params") or {}
+        return route_upstream(self.routes, tool=params.get("name"),
+                              server=(params.get("_meta") or {}).get("server"),
+                              default=self.upstream)
 
     def log(self, entry):
         chained = chain_entries([{**entry, "prev_hash": self.prev_hash}])
@@ -87,11 +102,21 @@ def make_handler(guard, auth_token=None):
             return not auth_token or self.headers.get("Authorization") == f"Bearer {auth_token}"
 
         def do_GET(self):
+            if self.path == "/metrics":
+                if not self._authed(): return self._send(401, {"error": "bad or missing bearer token"})
+                return self._send(200, guard.metrics.prometheus().encode(),
+                                  "text/plain; version=0.0.4")
             if self.path == "/health":
                 return self._send(200, {"ok": True, "upstream": guard.upstream})
             self._send(404, {"error": "not found"})
 
         def do_POST(self):
+            if guard.limiter is not None:
+                user = self.headers.get("X-MCPGuard-User") or self.client_address[0]
+                if not guard.limiter.allow(user):
+                    guard.metrics.inc("mcpguard_rate_limited_total", {"key": str(user)})
+                    return self._send(429, {"error": "rate limit: too many calls per minute",
+                                            "retry_after_seconds": 60})
             if not self._authed():
                 return self._send(401, {"error": "bad or missing bearer token"})
             raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -109,7 +134,7 @@ def make_handler(guard, auth_token=None):
             blocked = guard.handle_rpc(msg)
             if blocked:
                 return self._send(blocked[0], blocked[1])
-            req = urllib.request.Request(guard.upstream, data=raw, method="POST",
+            req = urllib.request.Request(guard.upstream_for(msg), data=raw, method="POST",
                                          headers={"Content-Type": "application/json"})
             try:
                 with urllib.request.urlopen(req, timeout=30) as resp:
@@ -123,8 +148,10 @@ def make_handler(guard, auth_token=None):
 
 
 def serve(upstream, host="127.0.0.1", port=8765, policy=None, audit_path="audit.jsonl",
-          approvals_path="approvals.txt", approve_timeout=120, auth_token=None):
-    guard = Guard(upstream, policy, audit_path, approvals_path, approve_timeout)
+          approvals_path="approvals.txt", approve_timeout=120, auth_token=None,
+          routes=None, rate_limit=None, plugins=None):
+    guard = Guard(upstream, policy, audit_path, approvals_path, approve_timeout,
+                  routes=routes, rate_limit=rate_limit, plugins=plugins)
     return ThreadingHTTPServer((host, port), make_handler(guard, auth_token))
 
 
@@ -136,15 +163,21 @@ def main(argv=None):
     p.add_argument("--approvals", default="approvals.txt")
     p.add_argument("--approve-timeout", type=float, default=120)
     p.add_argument("--auth-token")
+    p.add_argument("--routes", help="JSON file: [{match: tool glob or server, upstream: url}]")
+    p.add_argument("--rate-limit", type=int, help="max requests per minute per IP/user")
+    p.add_argument("--plugins", help="folder of custom rule plugins")
     a = p.parse_args(argv)
     cfg = load_config(a.config)
     upstream = a.upstream or cfg.get("upstream")
-    if not upstream:
+    if not upstream and not a.routes:
         p.print_help(); return 1
     policy = json.load(open(a.policy or cfg["policy"])) if (a.policy or cfg.get("policy")) else None
     srv = serve(upstream, a.host, int(cfg.get("port", a.port)) if a.port == 8765 else a.port,
                 policy, a.audit, a.approvals, a.approve_timeout,
-                a.auth_token or cfg.get("auth_token"))
+                a.auth_token or cfg.get("auth_token"),
+                routes=json.load(open(a.routes)) if a.routes else cfg.get("routes"),
+                rate_limit=a.rate_limit or cfg.get("rate_limit"),
+                plugins=load_plugins(a.plugins) if a.plugins else [])
     print(f"mcp-guard http proxy on http://{a.host}:{srv.server_address[1]}/mcp -> {upstream}")
     try:
         srv.serve_forever()

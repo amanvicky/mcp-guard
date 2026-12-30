@@ -4,6 +4,17 @@ Small local tool I made after watching an agent follow instructions buried in an
 
 Demo: https://amanvicky.github.io/mcp-guard/ (try the refund sample first)
 
+## Install
+
+    curl -fsSL https://raw.githubusercontent.com/amanvicky/mcp-guard/main/install.sh | sh   # macOS/Linux
+    irm https://raw.githubusercontent.com/amanvicky/mcp-guard/main/install.ps1 | iex          # Windows
+    pip install .        # from a clone
+    docker compose up    # or Docker
+
+Then `mcp-guard --init` writes a first policy. Uninstall scripts,
+update check (`--check-update`) and installer errors are covered in
+docs/install.md.
+
 ## Try it
 
 Open `index.html`, or:
@@ -31,8 +42,15 @@ Both proxies write a hash-chained `audit.jsonl`. `mcpguard.py
 `--replay` re-checks the log under today's policy. Rules can also be
 written as lines (`--rules examples/rules.txt`), budgets cap spend
 per user/tool/day, and `--attacks` runs the 24 hand-written cases.
-Docs and examples are in `docs/` and `examples/`. Docker and
-`install.sh` are there if you want them.
+Docs and examples are in `docs/` and `examples/`.
+
+v1.0 bits: custom rule plugins (`--plugins plugins/`, they can only
+tighten a verdict), multi-server routing (`--routes`), per-IP/user
+rate limits, Prometheus metrics (`GET /metrics`, `--metrics`),
+backup/restore (`--backup`, `--restore`), profile import/export,
+alert rules (`--alert-rule 'block>=3'`, exit 2 when one fires),
+scheduled policy tests (`--schedule-tests`), and plain SVG charts
+(`--charts`, also on the page).
 
 ## Free / premium
 

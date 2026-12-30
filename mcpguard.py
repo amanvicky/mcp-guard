@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""MCP Guard — checks agent tool calls against a local policy.
+__version__ = "1.0.0"
+"""mcp-guard - checks agent tool calls against a local policy.
 Runs locally. One-time premium licence, no subscription.
 """
-import argparse, csv, fnmatch, hashlib, io, json, os, re, statistics, sys
+import argparse, csv, fnmatch, hashlib, importlib.util, io, json, os, platform, re, shutil, statistics, sys, time, urllib.request, zipfile
 from datetime import datetime, timezone, timedelta
 from copy import deepcopy
 
@@ -715,6 +716,206 @@ def export_siem(audit, fmt="jsonl"):
     return "\n".join(lines) + ("\n" if lines else "")
 
 
+# --- v1.0: plugins, routing, rate limits, metrics, backup, alerts, install ---
+def load_plugins(directory):
+    """Load custom rule plugins from a folder you control.
+
+    Each .py file may define check(call, result) returning None, a verdict
+    string, or {"verdict": ..., "reason": ...}. Plugins are your own code
+    and run with your permissions - only load folders you trust.
+    """
+    plugins=[]
+    if not directory: return plugins
+    if not os.path.isdir(directory): raise ValueError(f"plugin folder not found: {directory}")
+    for name in sorted(os.listdir(directory)):
+        if not name.endswith(".py") or name.startswith("_"): continue
+        path=os.path.join(directory,name)
+        spec=importlib.util.spec_from_file_location("mcpguard_plugin_"+name[:-3],path)
+        mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+        fn=getattr(mod,"check",None)
+        if callable(fn): plugins.append({"name":name[:-3],"check":fn,"path":path})
+    return plugins
+
+def apply_plugins(audit, calls, plugins):
+    """Plugin verdicts can only tighten (allow<approve<block), never loosen."""
+    rank={"allow":0,"approve":1,"block":2}
+    for plugin in plugins or []:
+        for call,result in zip(calls,audit["results"]):
+            out=plugin["check"](dict(call),dict(result))
+            if not out: continue
+            verdict=out if isinstance(out,str) else out.get("verdict")
+            reason=(out.get("reason") if isinstance(out,dict) else None) or f"plugin {plugin['name']}"
+            if verdict in rank and rank[verdict]>rank[result["verdict"]]:
+                result["verdict"]=verdict; result["reasons"].append(f"plugin {plugin['name']}: {reason}")
+    audit["stats"]={v:sum(1 for r in audit["results"] if r["verdict"]==v) for v in ("allow","approve","block")}
+    audit["spend_usd"]=round(sum(r["cost_usd"] for r in audit["results"] if r["verdict"]!="block"),4)
+    return audit
+
+def route_upstream(routes, tool=None, server=None, default=None):
+    """Pick an upstream from [{match, upstream}] - match is a tool glob,
+    a server name, or '*'. First match wins."""
+    for route in routes or []:
+        match=str(route.get("match","*"))
+        if match=="*" or (tool and fnmatch.fnmatch(tool,match)) or (server and server==match):
+            return route.get("upstream") or default
+    return default
+
+class RateLimiter:
+    """Sliding-window limiter keyed by IP, user, or anything else."""
+    def __init__(self, limit=60, window=60):
+        self.limit=int(limit); self.window=float(window); self.hits={}
+    def allow(self, key, now=None):
+        now=time.time() if now is None else now
+        bucket=[t for t in self.hits.get(key,[]) if now-t<self.window]
+        if len(bucket)>=self.limit:
+            self.hits[key]=bucket; return False
+        bucket.append(now); self.hits[key]=bucket; return True
+    def remaining(self, key, now=None):
+        now=time.time() if now is None else now
+        return max(0,self.limit-len([t for t in self.hits.get(key,[]) if now-t<self.window]))
+
+class Metrics:
+    def __init__(self): self.counts={}; self.started=time.time()
+    def inc(self, name, labels=None, amount=1):
+        key=(name,tuple(sorted((labels or {}).items())))
+        self.counts[key]=self.counts.get(key,0)+amount
+    def record(self, result):
+        self.inc("mcpguard_calls_total",{"verdict":result.get("verdict","?"),"tool":result.get("tool","?")})
+        if result.get("cost_usd") and result.get("verdict")!="block": self.inc("mcpguard_spend_usd_total",{},float(result["cost_usd"]))
+    def prometheus(self):
+        lines=["# HELP mcpguard_calls_total Tool calls checked, by verdict and tool.",
+               "# TYPE mcpguard_calls_total counter",
+               "# HELP mcpguard_spend_usd_total Spend on calls that were not blocked.",
+               "# TYPE mcpguard_spend_usd_total counter",
+               "# HELP mcpguard_uptime_seconds Seconds since this process started.",
+               "# TYPE mcpguard_uptime_seconds gauge",
+               f"mcpguard_uptime_seconds {time.time()-self.started:.0f}"]
+        for (name,labels),value in sorted(self.counts.items()):
+            lab="{"+",".join(f'{k}="{str(v).replace(chr(34),chr(39))}"' for k,v in labels)+"}" if labels else ""
+            lines.append(f"{name}{lab} {value:g}")
+        return "\n".join(lines)+"\n"
+
+def metrics_from_audit(audit):
+    m=Metrics()
+    for r in audit.get("results",[]): m.record(r)
+    return m.prometheus()
+
+def backup_bundle(out_path, policy=None, settings=None, audit_path=None, profiles=None):
+    """Write a zip with policy/settings/profiles and (if present) audit log."""
+    manifest={"version":__version__,"created":datetime.now(timezone.utc).isoformat(),
+              "files":[]}
+    with zipfile.ZipFile(out_path,"w",zipfile.ZIP_DEFLATED) as z:
+        for name,data in (("policy.json",policy),("settings.json",settings),("profiles.json",profiles)):
+            if data is not None:
+                z.writestr(name,json.dumps(data,indent=2)); manifest["files"].append(name)
+        if audit_path and os.path.exists(audit_path):
+            z.write(audit_path,"audit.jsonl"); manifest["files"].append("audit.jsonl")
+        z.writestr("manifest.json",json.dumps(manifest,indent=2))
+    return manifest
+
+def restore_bundle(path, dest="."):
+    """Restore a backup zip. Refuses entries that escape dest."""
+    os.makedirs(dest,exist_ok=True); restored=[]
+    with zipfile.ZipFile(path) as z:
+        for name in z.namelist():
+            target=os.path.normpath(os.path.join(dest,name))
+            if not target.startswith(os.path.normpath(dest)+os.sep) and target!=os.path.normpath(dest):
+                raise ValueError(f"unsafe path in backup: {name}")
+            z.extract(name,dest); restored.append(name)
+    return restored
+
+def export_profiles(profiles): return json.dumps({"profiles":profiles or {}},indent=2)
+def import_profiles(text):
+    data=json.loads(text)
+    profiles=data.get("profiles",data) if isinstance(data,dict) else {}
+    if not isinstance(profiles,dict): raise ValueError("profiles file should be a JSON object")
+    return profiles
+
+def parse_alert_rule(text):
+    """e.g. 'block>=3', 'approve>=5 in 10m', 'spend>20', 'tool=export_* block>=1'"""
+    m=re.match(r"(?:tool=(\S+)\s+)?(block|approve|allow|spend)\s*(>=|>|==)\s*([\d.]+)(?:\s+in\s+(\d+)m)?",text.strip())
+    if not m: raise ValueError(f"cannot read alert rule: {text!r} (try 'block>=3')")
+    return {"tool":m.group(1),"metric":m.group(2),"op":m.group(3),
+            "value":float(m.group(4)),"window_min":int(m.group(5)) if m.group(5) else None,"raw":text.strip()}
+
+def check_alerts(audit, rules):
+    fired=[]
+    for raw in rules or []:
+        rule=parse_alert_rule(raw) if isinstance(raw,str) else raw
+        rows=[r for r in audit["results"] if not rule.get("tool") or fnmatch.fnmatch(r["tool"],rule["tool"])]
+        actual=(sum(r["cost_usd"] for r in rows if r["verdict"]!="block") if rule["metric"]=="spend"
+                else sum(1 for r in rows if r["verdict"]==rule["metric"]))
+        hit={">=":actual>=rule["value"],">":actual>rule["value"],"==":actual==rule["value"]}[rule["op"]]
+        if hit: fired.append({"rule":rule.get("raw") or str(rule),"actual":actual})
+    return fired
+
+def scheduled_test_command(cases="policy-tests.json", policy="policy.json", every="1h"):
+    """A cron line (Linux/macOS) and a Task Scheduler hint (Windows)."""
+    mins={"15m":"*/15 * * * *","1h":"0 * * * *","6h":"0 */6 * * *","1d":"0 9 * * *"}.get(every,"0 * * * *")
+    return {"cron":f"{mins}  cd /path/to/mcp-guard && python3 mcpguard.py --test-policy {cases} --policy {policy} >> policy-tests.log 2>&1",
+            "windows":f'schtasks /Create /SC HOURLY /TN "mcp-guard policy tests" /TR "python mcpguard.py --test-policy {cases} --policy {policy}"'}
+
+def run_scheduled_tests(cases, policy=None, interval=3600, runs=1, sleep=time.sleep):
+    out=[]
+    for i in range(max(1,int(runs))):
+        out.append(run_policy_tests(cases,policy))
+        if i+1<runs: sleep(interval)
+    return out
+
+def svg_charts(audit, width=640):
+    """Plain SVG bars: verdicts and top tools. No chart library."""
+    esc=lambda x:str(x).replace("&","&amp;").replace("<","&lt;")
+    stats=audit.get("stats",{}); total=max(audit.get("total",0),1)
+    colours={"allow":"#1c6b2a","approve":"#c49000","block":"#b00020"}
+    x=0; parts=[f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="120" role="img" aria-label="verdict chart">']
+    for verdict in ("allow","approve","block"):
+        w=round(width*stats.get(verdict,0)/total)
+        if w: parts.append(f'<rect x="{x}" y="8" width="{w}" height="26" fill="{colours[verdict]}"><title>{verdict}: {stats.get(verdict,0)}</title></rect>')
+        x+=w
+    tools={}
+    for r in audit.get("results",[]): tools[r["tool"]]=tools.get(r["tool"],0)+1
+    top=sorted(tools.items(),key=lambda kv:-kv[1])[:5]; peak=max([n for _,n in top],default=1)
+    for i,(tool,n) in enumerate(top):
+        y=48+i*14; w=round((width-220)*n/peak)
+        parts.append(f'<text x="0" y="{y+10}" font-size="12">{esc(tool)}</text>'
+                     f'<rect x="200" y="{y}" width="{w}" height="10" fill="#555"><title>{esc(tool)}: {n}</title></rect>'
+                     f'<text x="{206+w}" y="{y+10}" font-size="12">{n}</text>')
+    parts.append("</svg>"); return "".join(parts)
+
+def check_update(current=__version__, url="https://api.github.com/repos/amanvicky/mcp-guard/releases/latest", opener=None):
+    """Ask GitHub for the latest release tag. Offline is not an error."""
+    try:
+        req=urllib.request.Request(url,headers={"Accept":"application/vnd.github+json","User-Agent":"mcp-guard"})
+        with (opener or urllib.request.urlopen)(req,timeout=5) as resp:
+            data=json.loads(resp.read())
+        latest=str(data.get("tag_name","")).lstrip("v")
+        def parts(v): return tuple(int(x) for x in re.findall(r"\d+",v)[:3]) or (0,)
+        return {"current":current,"latest":latest or None,
+                "update_available":bool(latest) and parts(latest)>parts(current),
+                "url":data.get("html_url")}
+    except Exception as e:
+        return {"current":current,"latest":None,"update_available":False,"error":str(e)}
+
+def first_run_wizard(dest=".", answers=None, ask=input):
+    """Write policy.json + config.json. answers dict skips the questions."""
+    def get(key,prompt,default):
+        if answers is not None: return answers.get(key, default)
+        return ask(f"{prompt} [{default}]: ").strip() or default
+    template=str(get("template","Template (builtin/finance/email/crm/devops)","builtin")).lower()
+    policy=deepcopy(TEMPLATES[template]) if template in TEMPLATES else deepcopy(DEFAULT_POLICY)
+    policy.pop("label",None)
+    try: policy["max_cost_per_call_usd"]=float(get("cap_call","Max spend per call",policy["max_cost_per_call_usd"]))
+    except (TypeError,ValueError): pass
+    upstream=get("upstream","Upstream MCP URL (blank if stdio only)","")
+    os.makedirs(dest,exist_ok=True)
+    with open(os.path.join(dest,"policy.json"),"w") as f: json.dump(policy,f,indent=2)
+    config={"policy":"policy.json","audit":"audit.jsonl","approvals":"approvals.txt"}
+    if upstream: config["upstream"]=upstream
+    with open(os.path.join(dest,"config.json"),"w") as f: json.dump(config,f,indent=2)
+    return {"policy":os.path.join(dest,"policy.json"),"config":os.path.join(dest,"config.json"),
+            "next":"python3 mcpguard.py --sample injection-refund"}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="mcpguard", description="Audit MCP/agent tool calls against a permission policy. Local only.")
     p.add_argument("file", nargs="?", help="JSON file: list of calls, or {calls:[], policy:{}}")
@@ -749,7 +950,34 @@ def main(argv=None):
     p.add_argument("--sort-by", choices=["index","cost","tool","risk"], default="index")
     p.add_argument("--group-by", choices=["none","session","user","tool","verdict"], default="none")
     p.add_argument("--settings", help="settings JSON file (theme/density/defaults; validated)")
+    p.add_argument("--version", action="version", version="mcp-guard "+__version__)
+    p.add_argument("--plugins", help="folder of custom rule plugins (.py with check(call, result))")
+    p.add_argument("--routes", help="multi-server routing JSON file (used by http_proxy too)")
+    p.add_argument("--rate-limit", type=int, help="max calls per minute per user in this audit")
+    p.add_argument("--metrics", action="store_true", help="print Prometheus metrics for the audit")
+    p.add_argument("--charts", action="store_true", help="print plain SVG verdict/tool charts")
+    p.add_argument("--alert-rule", action="append", default=[], help="e.g. 'block>=3' (repeatable); exit 2 if one fires")
+    p.add_argument("--backup", help="write backup zip (policy/settings/audit) to this path")
+    p.add_argument("--restore", help="restore a backup zip into --restore-to")
+    p.add_argument("--restore-to", default=".")
+    p.add_argument("--export-profiles", help="settings profiles JSON to print, normalised")
+    p.add_argument("--import-profiles", help="settings profiles JSON to validate and print")
+    p.add_argument("--schedule-tests", action="store_true", help="print cron/Task Scheduler lines for policy tests")
+    p.add_argument("--every", default="1h", choices=["15m","1h","6h","1d"])
+    p.add_argument("--check-update", action="store_true", help="check GitHub for a newer release")
+    p.add_argument("--init", action="store_true", help="first-run wizard: writes policy.json + config.json")
+    p.add_argument("--init-dir", default=".")
+    p.add_argument("--yes", action="store_true", help="wizard with defaults, no questions")
     a = p.parse_args(argv)
+    if a.check_update: print(json.dumps(check_update(),indent=2)); return 0
+    if a.init:
+        print(json.dumps(first_run_wizard(a.init_dir,{} if a.yes else None),indent=2)); return 0
+    if a.restore: print(json.dumps({"restored":restore_bundle(a.restore,a.restore_to)},indent=2)); return 0
+    if a.import_profiles or a.export_profiles:
+        src=a.import_profiles or a.export_profiles
+        print(export_profiles(import_profiles(open(src).read()))); return 0
+    if a.schedule_tests:
+        print(json.dumps(scheduled_test_command(every=a.every),indent=2)); return 0
     cfg = load_config(a.config) if (a.config or os.environ.get("MCPGUARD_POLICY")) else {}
     if not a.policy and cfg.get("policy"): a.policy = cfg["policy"]
     if not a.licence and cfg.get("licence"): a.licence = cfg["licence"]
@@ -815,6 +1043,22 @@ def main(argv=None):
         p.print_help(); return 1
     try:
         out = evaluate(calls, policy, premium=premium)
+        if a.plugins: out = apply_plugins(out, calls, load_plugins(a.plugins))
+        if a.rate_limit:
+            limiter=RateLimiter(a.rate_limit,60); seen={}
+            for r in out["results"]:
+                if not limiter.allow(r.get("user","default")) and r["verdict"]!="block":
+                    r["verdict"]="block"; r["reasons"].append("rate limit: too many calls per minute for this user")
+            out["stats"]={v:sum(1 for r in out["results"] if r["verdict"]==v) for v in ("allow","approve","block")}
+        if a.backup:
+            settings=json.load(open(a.settings)) if a.settings else None
+            print(json.dumps(backup_bundle(a.backup,policy or DEFAULT_POLICY,settings),indent=2)); return 0
+        if a.metrics: print(metrics_from_audit(out),end=""); return 1 if out["stats"]["block"] else 0
+        if a.charts: print(svg_charts(out)); return 1 if out["stats"]["block"] else 0
+        if a.alert_rule:
+            fired=check_alerts(out,a.alert_rule)
+            print(json.dumps({"alerts_fired":fired,"stats":out["stats"]},indent=2))
+            return 2 if fired else (1 if out["stats"]["block"] else 0)
     except ValueError as e:
         print(str(e), file=sys.stderr); return 3
     if a.export_format:

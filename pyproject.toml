@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-guard"
+version = "1.0.0"
+description = "Checks AI agent / MCP tool calls against a local policy: allow, approve, or block."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary - free tier included, premium is a one-time licence" }
+authors = [{ name = "Aman Elugam" }]
+keywords = ["mcp", "ai-agents", "security", "prompt-injection", "audit"]
+classifiers = ["Programming Language :: Python :: 3", "Topic :: Security"]
+
+[project.scripts]
+mcp-guard = "mcpguard:main"
+mcp-guard-proxy = "proxy:main"
+mcp-guard-http = "http_proxy:main"
+
+[project.urls]
+Homepage = "https://github.com/amanvicky/mcp-guard"
+Demo = "https://amanvicky.github.io/mcp-guard/"
+
+[tool.setuptools]
+py-modules = ["mcpguard", "proxy", "http_proxy"]

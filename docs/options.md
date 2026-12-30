@@ -17,3 +17,9 @@ Page settings (saved in your browser, nothing sent anywhere):
 CLI: `python3 mcpguard.py --help`. Config file (`--config`, JSON or
 key=value) and `MCPGUARD_*` environment variables cover policy, audit
 path, approvals, timeouts, upstream, host, port and auth token.
+
+New in v1.0: --plugins, --routes, --rate-limit, --metrics,
+--charts, --alert-rule, --backup/--restore, --export-profiles,
+--import-profiles, --schedule-tests, --check-update, --init.
+The page also does backup/restore and profile files, and shows
+alert rules firing under the chart.
