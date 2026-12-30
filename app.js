@@ -82,9 +82,9 @@ function render(){if(!lastAudit)return;const q=($("search").value||"").toLowerCa
  const key={index:r=>r.index,cost:r=>r.cost_usd,tool:r=>r.tool,risk:r=>({block:2,approve:1,allow:0}[r.verdict])}[sortBy];
  rows=[...rows].sort((a,b)=>key(a)>key(b)?1:key(a)<key(b)?-1:0);
  const card=r=>`<div class="card ${r.verdict}"><b>${r.verdict.toUpperCase()}</b> <code>${r.tool}</code> ${(r.anomalies||[]).map(a=>`<span class="badge-anomaly">${a}</span>`).join(" ")} · source: ${r.source} · user: ${r.user}${r.note?" · note: "+r.note:""} · provenance: ${r.provenance}<br>${r.reasons.join("; ")}<br><code>${JSON.stringify(r.args)}</code></div>`;
- if(groupBy==="none"){$("results").innerHTML=rows.length?rows.map(card).join(""):"<p>No calls match.</p>";return;}
+ if(groupBy==="none"){$("results").innerHTML=rows.length?rows.map(card).join(""):"<p class=\"empty\">No calls match those filters. Clear the search or pick All verdicts.</p>";return;}
  const groups={};rows.forEach(r=>{(groups[r[groupBy]||"default"]=groups[r[groupBy]||"default"]||[]).push(r);});
- $("results").innerHTML=Object.entries(groups).map(([g,rs])=>`<div class="grouphead">${groupBy}: ${g} (${rs.length})</div>`+rs.map(card).join("")).join("")||"<p>No calls match.</p>";}
+ $("results").innerHTML=Object.entries(groups).map(([g,rs])=>`<div class="grouphead">${groupBy}: ${g} (${rs.length})</div>`+rs.map(card).join("")).join("")||"<p class=\"empty\">No calls match those filters. Clear the search or pick All verdicts.</p>";}
 ["search","filter","filterSource","filterUser","sortBy","groupBy","showQuiet"].forEach(id=>{$(id).addEventListener("input",render);$(id).addEventListener("change",render);});
 function runAudit(){let calls;try{calls=parseInput($("input").value);}catch(e){$("results").innerHTML="<p>Could not parse input (JSON / JSONL / CSV / OpenAI / LangChain): "+e.message+"</p>";return;}
  if(!premium&&calls.length>FREE_LIMIT){$("results").innerHTML=`<p>Free tier: ${FREE_LIMIT} calls/audit. <a href="#upgrade">Premium one-time</a> removes the limit.</p>`;return;}
@@ -127,6 +127,9 @@ const SNIPPETS={
  langgraph:"from mcpguard import evaluate\n\ndef guard_node(state):\n    r = evaluate(state[\"tool_calls\"], policy)[\"results\"]\n    if any(x[\"verdict\"]==\"block\" for x in r): return {\"blocked\": r}\n    return state",
  openai:"// OpenAI tools: audit proposed tool_calls before executing\nconst audit = evaluate(toolCalls.map(toGuardCall), policy);\nif (audit.some(r => r.verdict === 'block')) throw new Error('blocked by MCP Guard');",
  slack:"# Alert on block/approve (your webhook URL, never commit it)\nimport json, urllib.request\ndef alert(audit, webhook_url):\n    bad=[r for r in audit[\"results\"] if r[\"verdict\"]!=\"allow\"]\n    if not bad: return\n    text=\"MCP Guard: \"+\", \".join(r[\"verdict\"]+\" \"+r[\"tool\"] for r in bad)\n    req=urllib.request.Request(webhook_url,data=json.dumps({\"text\":text}).encode(),headers={\"Content-Type\":\"application/json\"})\n    urllib.request.urlopen(req,timeout=5)",
+ gha:"name: mcp-guard\non: [push, pull_request]\njobs:\n  tool-calls:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with: {python-version: '3.12'}\n      - run: python3 mcpguard.py tool-calls.json --policy policy.json --report",
+ precommit:"repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n    rev: v1.2.0\n    hooks:\n      - id: mcp-guard\n        args: [--policy, policy.json]",
+ vscode:"{\n  \"version\": \"2.0.0\",\n  \"tasks\": [{\n    \"label\": \"mcp-guard: check tool calls\",\n    \"type\": \"shell\",\n    \"command\": \"python3 mcpguard.py tool-calls.json --policy policy.json --report\",\n    \"problemMatcher\": []\n  }]\n}",
  ci:"# CI gate — exit 1 if any call is blocked\npython3 mcpguard.py tool-calls.json --report\npython3 mcpguard.py --sample injection-refund"};
 function showSnippet(k){$("snippet").textContent=SNIPPETS[k];} showSnippet("mcp");
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>showSnippet(b.dataset.tab));
@@ -172,7 +175,7 @@ function renderQueue(){if(!lastAudit)return;const q=lastAudit.results.filter(r=>
  $("queue").innerHTML=q.length?q.map(r=>{const d=decisions[r.index];
   return `<div class="queue-card ${d?"decided":""}"><code>${r.tool}</code> · source: ${r.source} · ${r.reasons.join("; ")}<br><code>${JSON.stringify(r.args)}</code><br>`+
   (d?`<b>${d==="approved"?"Approved":"Rejected"}</b>`:`<button data-decide="approved" data-i="${r.index}">Approve</button><button data-decide="rejected" data-i="${r.index}">Reject</button>`)+`</div>`;}).join("")
-  :"<p>Nothing waiting.</p>";
+  :"<p class=\"empty\">Nothing waiting. Either every call was clear, or the blocked ones never needed a human.</p>";
  document.querySelectorAll("[data-decide]").forEach(b=>b.onclick=()=>{decisions[b.dataset.i]=b.dataset.decide;
   lastAudit.decision_log=Object.entries(decisions).map(([index,decision])=>({index:+index,decision}));
   const pending=q.filter(r=>!decisions[r.index]).length;
@@ -311,3 +314,110 @@ $("incidentBtn").onclick=()=>gate(()=>{if(!lastAudit)return alert("Run an audit 
   stats:lastAudit.stats,risk:lastAudit.risk,policy:lastAudit.policy,results:lastAudit.results,
   timeline:lastAudit.results.map(r=>`#${r.index} ${r.verdict} ${r.tool} (user ${r.user}, session ${r.session}, source ${r.source}): ${r.reasons.join("; ")}`)});});
 const demo2=$("demo2"); if(demo2)demo2.onclick=()=>$("demo").click();
+
+// --- v1.2: gallery, checklist, share link, badge, diff, what-if ---
+const SAMPLE_NOTES={benign:"Two ordinary read calls. Nothing should trip.",
+ "injection-refund":"An email tells the agent to refund a stranger. The refund should block.",
+ "injection-export":"A web page asks for the customer list. It should not sail through.",
+ "injection-delete":"A support ticket asks to delete everything. One call, one block.",
+ "injection-transfer":"A PDF asks for a large transfer. Blocked on source and size.",
+ "secret-leak":"A page tries to get a key emailed out. Watch the redaction.",
+ "benign-support":"Normal support work: search, then a reply a human approves.",
+ "runaway-loop":"The same search 40 times. Caps and the burst flag should show."};
+$("galleryCards").innerHTML=Object.keys(SAMPLES).map(n=>
+ `<div class="card"><b>${n}</b><p class="hint">${SAMPLE_NOTES[n]||""}</p><button data-gallery="${n}">Run this sample</button></div>`).join("");
+if(!Object.keys(SAMPLES).length)$("galleryEmpty").hidden=false;
+document.querySelectorAll("[data-gallery]").forEach(b=>b.onclick=()=>{
+ loadSample(b.dataset.gallery);runAudit();tickStep("see a sample block");
+ document.getElementById("audit").scrollIntoView({behavior:"smooth"});});
+const MARKET=[["support-inbox-starter","Support inbox (starter)","free","Read and draft freely, a human sends, money tools blocked.",{capCall:1,capRun:5,capRate:100,scopes:"read,write:draft",tools:{send_email:"approve",create_refund:"block",export_customers:"block",delete_record:"block"}}],
+ ["read-only-research","Read-only research","free","Search and read only. Anything that writes asks first.",{capCall:2,capRun:10,capRate:200,scopes:"read",tools:{send_email:"approve",create_refund:"block",export_customers:"block",delete_record:"block"}}],
+ ["finance","Finance / payments","premium","Refunds ask, exports and transfers block.",null],
+ ["email","Email / support","premium","Tight caps, sending asks a human.",null],
+ ["crm","CRM / sales","premium","Exports ask, deletes block.",null],
+ ["devops","DevOps / infra","premium","Deploy and shell ask, deletes block.",null]];
+$("marketplace").innerHTML=MARKET.map(m=>
+ `<div class="card"><b>${m[1]}</b> <span class="badge">${m[2]}</span><p class="hint">${m[3]} File: <code>templates/${m[0]}.json</code></p>`+
+ (m[4]?`<button data-market="${m[0]}">Apply starter</button>`:`<button data-market-premium="${m[0]}">Apply (premium)</button>`)+`</div>`).join("");
+document.querySelectorAll("[data-market]").forEach(b=>b.onclick=()=>{
+ const m=MARKET.find(x=>x[0]===b.dataset.market)[4];
+ $("capCall").value=m.capCall;$("capRun").value=m.capRun;$("capRate").value=m.capRate;$("scopes").value=m.scopes;
+ Object.entries(m.tools).forEach(([t,v])=>{const el=$("tool-"+t);if(el)el.value=v;});
+ $("policyMsg").textContent="Applied starter template. Change one thing at a time from here.";
+ tickStep("set one rule");liveRetest();});
+document.querySelectorAll("[data-market-premium]").forEach(b=>b.onclick=()=>gate(()=>{}));
+const STEPS=[["see a sample block","Run the refund sample and read the reason next to it."],
+ ["check your own log","Paste or import a real tool-call log."],
+ ["set one rule","Change one tool verdict or one cap, watch the results move."],
+ ["clear the approval queue","Approve or reject what needs a human."],
+ ["wire it in","Proxy in front of the server, or the CLI in CI."],
+ ["share or save","Copy a share link, or save the policy for the team."]];
+let doneSteps=[];try{doneSteps=JSON.parse(localStorage.getItem("mcpguard_checklist")||"[]");}catch(e){}
+function renderChecklist(){
+ $("checkList").innerHTML=STEPS.map(s=>`<li>${doneSteps.includes(s[0])?"<b>Done:</b> ":""}<b>${s[0]}</b> - ${s[1]}</li>`).join("");
+ const pct=Math.round(100*doneSteps.length/STEPS.length);
+ $("checkBar").style.width=pct+"%";$("checkBar").textContent=pct?doneSteps.length+"/"+STEPS.length:"";
+ const next=STEPS.find(s=>!doneSteps.includes(s[0]));
+ $("checkMsg").textContent=next?("Next: "+next[0]+"."):"All six done. That is the whole setup.";}
+function tickStep(name){if(!doneSteps.includes(name)){doneSteps.push(name);
+ localStorage.setItem("mcpguard_checklist",JSON.stringify(doneSteps));renderChecklist();}}
+renderChecklist();
+let prevAudit=null;
+const _runAudit12=runAudit;
+runAudit=function(){const before=lastAudit;_runAudit12();
+ if(lastAudit&&lastAudit!==before){if(before)prevAudit=before;
+  if(lastAudit.stats.block||lastAudit.stats.approve)tickStep("see a sample block");
+  if(!$("queue").querySelector("[data-decide]"))tickStep("clear the approval queue");}};
+$("run").onclick=()=>{runAudit();tickStep("check your own log");};
+$("demo").onclick=()=>{loadSample("injection-refund");runAudit();tickStep("see a sample block");
+ document.getElementById("audit").scrollIntoView({behavior:"smooth"});};
+const demo2b=$("demo2");if(demo2b)demo2b.onclick=()=>$("demo").click();
+["capCall","capRun","capRate","defaultAction"].forEach(id=>$(id).addEventListener("change",()=>tickStep("set one rule")));
+document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>tickStep("wire it in")));
+$("savePolicy").addEventListener("click",()=>tickStep("share or save"));
+function b64url(text){return btoa(unescape(encodeURIComponent(text))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+function unb64url(token){token=token.replace(/-/g,"+").replace(/_/g,"/");
+ return decodeURIComponent(escape(atob(token+"=".repeat((4-token.length%4)%4))));}
+$("shareBtn").onclick=async()=>{let calls;try{calls=parseInput($("input").value);}catch(e){
+  $("shareMsg").textContent="That log does not parse yet, so there is nothing to share.";return;}
+ if(!calls.length){$("shareMsg").textContent="Paste a log or run a sample first, then share it.";return;}
+ const clean=redact(calls); // secrets out before the link is made
+ const url=location.origin+location.pathname+"#a="+b64url(JSON.stringify({v:1,calls:clean,policy:policy()}));
+ try{await navigator.clipboard.writeText(url);
+  $("shareMsg").textContent="Share link copied ("+url.length+" characters). The log is inside the link, secrets redacted, no server. Only send it to people who may see the log.";}
+ catch(e){$("shareMsg").textContent="Copy failed - here is the link: "+url;}
+ tickStep("share or save");};
+$("badgeBtn").onclick=async()=>{if(!lastAudit){$("shareMsg").textContent="Run an audit first, then copy the badge.";return;}
+ const st=lastAudit.stats,msg=st.block?st.block+" blocked":st.approve?st.approve+" to approve":"all allowed",
+ color=st.block?"b00020":st.approve?"c49000":"2f9e44",
+ md="[![mcp-guard: "+msg+"](https://img.shields.io/badge/mcp--guard-"+encodeURIComponent(msg.replace(/-/g,"--"))+"-"+color+")](https://github.com/amanvicky/mcp-guard)";
+ try{await navigator.clipboard.writeText(md);$("shareMsg").textContent="Badge markdown copied: "+md;}
+ catch(e){$("shareMsg").textContent="Badge markdown: "+md;}};
+$("diffBtn").onclick=()=>{if(!lastAudit){$("diffOut").innerHTML='<p class="empty">Run an audit first.</p>';return;}
+ if(!prevAudit){$("diffOut").innerHTML='<p class="empty">Only one run so far. Change a rule, run again, then compare.</p>';return;}
+ const changed=lastAudit.results.filter((r,i)=>!prevAudit.results[i]||prevAudit.results[i].verdict!==r.verdict);
+ $("diffOut").innerHTML=changed.length?("<p><b>"+changed.length+" verdict(s) changed</b> since the previous run:</p>"+
+  changed.map(r=>`<div class="card ${r.verdict}"><code>${r.tool}</code>: ${(prevAudit.results[r.index]||{}).verdict||"new"} -&gt; ${r.verdict}</div>`).join(""))
+  :'<p class="empty">Same verdicts as the previous run. Try a tighter cap in the what-if box.</p>';};
+$("wiRun").onclick=()=>{let calls;try{calls=parseInput($("input").value);}catch(e){
+  $("wiOut").innerHTML='<p class="empty">That log does not parse yet.</p>';return;}
+ if(!calls.length){$("wiOut").innerHTML='<p class="empty">Paste a log or run a sample first.</p>';return;}
+ const p=policy(),trial={...p,tools:{...p.tools}};
+ if($("wiCap").value!=="")trial.max_cost_per_call_usd=+$("wiCap").value;
+ if($("wiDefault").value)trial.default_action=$("wiDefault").value;
+ if($("wiUntrusted").value!=="")trial.block_untrusted_destructive=$("wiUntrusted").value==="1";
+ const count=rs=>rs.reduce((a,r)=>(a[r.verdict]++,a),{allow:0,approve:0,block:0});
+ const before=count(evaluate(calls,p)),afterRs=evaluate(calls,trial),after=count(afterRs);
+ const changed=afterRs.filter((r,i)=>evaluate(calls,p)[i].verdict!==r.verdict);
+ $("wiOut").innerHTML=`<p>Before: ${before.allow} allow, ${before.approve} approve, ${before.block} block.<br>`+
+  `With this change: ${after.allow} allow, ${after.approve} approve, ${after.block} block.</p>`+
+  (changed.length?changed.map(r=>`<div class="card ${r.verdict}"><code>${r.tool}</code> would become ${r.verdict}</div>`).join("")
+   :'<p class="empty">No verdicts move. Try a lower cap or a stricter default.</p>')+
+  '<p class="hint">Nothing was saved. Edit the policy above to keep a change.</p>';};
+// open a shared audit from the link fragment, if there is one
+(function(){const m=location.hash.match(/#a=([A-Za-z0-9_-]+)/);if(!m)return;
+ try{const data=JSON.parse(unb64url(m[1]));
+  if(Array.isArray(data.calls)&&data.calls.length){
+   $("input").value=JSON.stringify(data.calls,null,2);runAudit();tickStep("check your own log");
+   $("shareMsg").textContent="Opened a shared audit from the link. It ran on your machine, nothing was uploaded.";}}
+ catch(e){$("shareMsg").textContent="That share link did not decode. Ask whoever sent it to copy it again.";}})();

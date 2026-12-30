@@ -74,3 +74,11 @@ Fuzz tests feed it junk input on purpose; a crash there is a bug.
 v1.1 bits are written up in docs/v1.1.md: dev/stage/prod policies,
 signed bundles, approval webhook, dry run, shadow mode, incident
 bundle, tool discovery, --doctor, --perf.
+
+v1.2 is about passing it around: a sample gallery on the page,
+policy templates in templates/ (two free starters), a shareable
+audit link with the log encoded in the fragment (secrets redacted,
+no server), a README badge, audit diff between runs, a what-if
+simulator, and GitHub Action / pre-commit / VS Code snippets.
+See docs/v1.2.md. Try: --gallery, --marketplace, --checklist,
+--snippet github-action.

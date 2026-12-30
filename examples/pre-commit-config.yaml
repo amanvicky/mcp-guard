@@ -1,0 +1,6 @@
+repos:
+  - repo: https://github.com/amanvicky/mcp-guard
+    rev: v1.2.0
+    hooks:
+      - id: mcp-guard
+        args: [--policy, policy.json]

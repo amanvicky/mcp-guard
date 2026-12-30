@@ -1,0 +1,21 @@
+{
+  "label": "Support inbox (starter)",
+  "tools": {
+    "search": "allow",
+    "read_file": "allow",
+    "send_email": "approve",
+    "create_refund": "block",
+    "export_customers": "block",
+    "delete_record": "block"
+  },
+  "default_action": "approve",
+  "max_cost_per_call_usd": 1.0,
+  "max_cost_per_run_usd": 5.0,
+  "max_calls_per_run": 100,
+  "allowed_scopes": [
+    "read",
+    "write:draft"
+  ],
+  "block_untrusted_destructive": true,
+  "redact_secrets": true
+}

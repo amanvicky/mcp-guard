@@ -1,0 +1,44 @@
+[
+  {
+    "id": "support-inbox-starter",
+    "label": "Support inbox (starter)",
+    "tier": "free",
+    "file": "templates/support-inbox-starter.json",
+    "note": "Read and draft freely, a human sends, money tools blocked."
+  },
+  {
+    "id": "read-only-research",
+    "label": "Read-only research",
+    "tier": "free",
+    "file": "templates/read-only-research.json",
+    "note": "Search and read only. Anything that writes asks first."
+  },
+  {
+    "id": "finance",
+    "label": "Finance / payments",
+    "tier": "premium",
+    "file": "templates/finance.json",
+    "note": "Refunds ask, exports and transfers block."
+  },
+  {
+    "id": "email",
+    "label": "Email / support",
+    "tier": "premium",
+    "file": "templates/email.json",
+    "note": "Tight caps, sending asks a human."
+  },
+  {
+    "id": "crm",
+    "label": "CRM / sales",
+    "tier": "premium",
+    "file": "templates/crm.json",
+    "note": "Exports ask, deletes block."
+  },
+  {
+    "id": "devops",
+    "label": "DevOps / infra",
+    "tier": "premium",
+    "file": "templates/devops.json",
+    "note": "Deploy and shell ask, deletes block."
+  }
+]

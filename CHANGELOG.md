@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.0
+- Sample gallery with notes, one click to run (--gallery)
+- Policy templates in templates/: two free starters, premium pack listed (--marketplace)
+- Shareable audit link, log encoded in fragment, secrets redacted (--share-link/--decode-share)
+- README badge markdown/SVG (--badge/--badge-svg)
+- Audit diff between runs (--diff-audit), what-if simulator (--what-if)
+- GitHub Action / pre-commit / VS Code snippets (--snippet, examples/)
+- Getting-started checklist with progress (--checklist), helpful empty states
+
 ## v1.1.0
 - Environment policies dev/stage/prod (--env, page selector)
 - Signed policy bundles, HMAC (--sign-policy/--verify-bundle/--bundle)

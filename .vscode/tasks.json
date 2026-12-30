@@ -1,0 +1,27 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "mcp-guard: check tool calls",
+      "type": "shell",
+      "command": "python3 mcpguard.py tool-calls.json --policy policy.json --report",
+      "problemMatcher": [],
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "mcp-guard: attack library",
+      "type": "shell",
+      "command": "python3 mcpguard.py --attacks",
+      "problemMatcher": []
+    },
+    {
+      "label": "mcp-guard: doctor",
+      "type": "shell",
+      "command": "python3 mcpguard.py --doctor",
+      "problemMatcher": []
+    }
+  ]
+}

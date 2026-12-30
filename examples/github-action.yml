@@ -1,0 +1,11 @@
+name: mcp-guard
+on: [push, pull_request]
+jobs:
+  tool-calls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      # exit 1 when a call is blocked, so the job fails
+      - run: python3 mcpguard.py tool-calls.json --policy policy.json --report

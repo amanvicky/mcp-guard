@@ -8,6 +8,8 @@
 - [migration.md](migration.md) - moving to v1.0
 - [troubleshooting.md](troubleshooting.md)
 - [faq.md](faq.md)
+- [v1.1.md](v1.1.md) - env policies, signed bundles, dry/shadow
+- [v1.2.md](v1.2.md) - gallery, templates, share links, badge, diff, what-if
 
 Short version: it checks agent tool calls against rules you set.
 Allow, ask a human, or block. Local only, nothing uploaded.

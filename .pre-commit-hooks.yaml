@@ -1,0 +1,6 @@
+- id: mcp-guard
+  name: mcp-guard tool-call check
+  entry: python3 mcpguard.py
+  language: python
+  types: [json]
+  pass_filenames: true

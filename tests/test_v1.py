@@ -9,7 +9,7 @@ from mcpguard import (evaluate, load_plugins, apply_plugins, route_upstream,
 from http_proxy import serve
 
 class TestV1(unittest.TestCase):
-    def test_version(self): self.assertEqual(__version__, "1.1.0")
+    def test_version(self): self.assertEqual(__version__, "1.2.0")
 
     def test_plugin_tightens_only(self):
         with tempfile.TemporaryDirectory() as d:
@@ -88,11 +88,11 @@ class TestV1(unittest.TestCase):
 
     def test_check_update_newer(self):
         class Resp:
-            def read(self): return json.dumps({"tag_name": "v1.2.0", "html_url": "x"}).encode()
+            def read(self): return json.dumps({"tag_name": "v1.3.0", "html_url": "x"}).encode()
             def __enter__(self): return self
             def __exit__(self, *a): pass
         out = check_update(opener=lambda req, timeout=5: Resp())
-        self.assertTrue(out["update_available"]); self.assertEqual(out["latest"], "1.2.0")
+        self.assertTrue(out["update_available"]); self.assertEqual(out["latest"], "1.3.0")
 
     def test_wizard(self):
         with tempfile.TemporaryDirectory() as d:

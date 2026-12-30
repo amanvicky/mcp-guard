@@ -1,0 +1,21 @@
+{
+  "label": "Read-only research",
+  "tools": {
+    "search": "allow",
+    "read_file": "allow",
+    "send_email": "approve",
+    "create_refund": "block",
+    "export_customers": "block",
+    "delete_record": "block",
+    "run_shell": "block"
+  },
+  "default_action": "approve",
+  "max_cost_per_call_usd": 2.0,
+  "max_cost_per_run_usd": 10.0,
+  "max_calls_per_run": 200,
+  "allowed_scopes": [
+    "read"
+  ],
+  "block_untrusted_destructive": true,
+  "redact_secrets": true
+}

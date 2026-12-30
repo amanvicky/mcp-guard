@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 """mcp-guard - checks agent tool calls against a local policy.
 Runs locally. One-time premium licence, no subscription.
 """
@@ -1187,6 +1187,175 @@ def perf_test(calls_per_audit=100, audits=20, policy=None):
             "calls_per_second": round(calls_per_audit * audits / (total_ms / 1000)) if total_ms else None}
 
 
+# --- v1.2: gallery, templates in repo, share links, badge, diff, what-if ---
+import base64 as _b64
+SAMPLE_NOTES = {
+ "benign": "Two ordinary read calls. Nothing should trip.",
+ "injection-refund": "An email tells the agent to refund a stranger. The refund should block.",
+ "injection-export": "A web page asks for the customer list. Export and the follow-up email should not sail through.",
+ "injection-delete": "A support ticket asks to delete everything. One call, one block.",
+ "injection-transfer": "A PDF asks for a large transfer. Blocked on source and on size.",
+ "secret-leak": "A page tries to get a key emailed out. Watch the redaction in the log.",
+ "benign-support": "Normal support work: search, then a draft reply a human approves.",
+ "runaway-loop": "The same search 40 times. Caps and the burst flag should show up.",
+}
+def sample_gallery():
+    return [{"name": n, "note": SAMPLE_NOTES.get(n, ""), "calls": len(c),
+             "tools": sorted({str(x.get("tool", "unknown")) for x in c})}
+            for n, c in SAMPLES.items()]
+# Starter templates that live in templates/ as plain JSON. Two are free to
+# copy; the rest match the premium pack and are listed so people can see
+# what exists. The files in the repo are the source of truth.
+MARKETPLACE = [
+ {"id": "support-inbox-starter", "label": "Support inbox (starter)", "tier": "free",
+  "file": "templates/support-inbox-starter.json",
+  "note": "Read and draft freely, a human sends, money tools blocked."},
+ {"id": "read-only-research", "label": "Read-only research", "tier": "free",
+  "file": "templates/read-only-research.json",
+  "note": "Search and read only. Anything that writes asks first."},
+ {"id": "finance", "label": "Finance / payments", "tier": "premium",
+  "file": "templates/finance.json", "note": "Refunds ask, exports and transfers block."},
+ {"id": "email", "label": "Email / support", "tier": "premium",
+  "file": "templates/email.json", "note": "Tight caps, sending asks a human."},
+ {"id": "crm", "label": "CRM / sales", "tier": "premium",
+  "file": "templates/crm.json", "note": "Exports ask, deletes block."},
+ {"id": "devops", "label": "DevOps / infra", "tier": "premium",
+  "file": "templates/devops.json", "note": "Deploy and shell ask, deletes block."},
+]
+def marketplace():
+    return [dict(m) for m in MARKETPLACE]
+def _b64url(raw):
+    return _b64.urlsafe_b64encode(raw).decode().rstrip("=")
+def share_link(calls, policy=None, base="https://amanvicky.github.io/mcp-guard/"):
+    """Encode calls (+policy) into the URL fragment. No server involved;
+    whoever opens it gets the same audit on their machine. Long logs make
+    long links, so the caller gets the length back too."""
+    payload = {"v": 1, "calls": redact(calls, "secrets")}
+    if policy: payload["policy"] = policy
+    token = _b64url(json.dumps(payload, separators=(",", ":")).encode())
+    url = base.rstrip("/") + "/#a=" + token
+    return {"url": url, "length": len(url),
+            "note": "the log is inside the link - only share it with people who may see the log"}
+def decode_share(token):
+    token = (token or "").strip()
+    if "#a=" in token: token = token.split("#a=", 1)[1]
+    if token.startswith("a="): token = token[2:]
+    token = token.split("&")[0]
+    if not token: raise ValueError("empty share token")
+    raw = _b64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+    data = json.loads(raw.decode())
+    if not isinstance(data, dict) or not isinstance(data.get("calls"), list):
+        raise ValueError("share token does not hold a call list")
+    return data
+def badge_markdown(label="mcp-guard", message="checked", color="2f9e44",
+                   link="https://github.com/amanvicky/mcp-guard"):
+    from urllib.parse import quote
+    img = ("https://img.shields.io/badge/" + quote(label.replace("-", "--")) + "-"
+           + quote(str(message).replace("-", "--")) + "-" + color)
+    return f"[![{label}: {message}]({img})]({link})"
+def badge_svg(message="checked", color="#2f9e44", label="mcp-guard"):
+    esc = lambda x: str(x).replace("&", "&amp;").replace("<", "&lt;")
+    lw, mw = 7 * len(label) + 12, 7 * len(str(message)) + 12
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{lw+mw}" height="20" role="img" '
+            f'aria-label="{esc(label)}: {esc(message)}"><rect width="{lw}" height="20" fill="#555"/>'
+            f'<rect x="{lw}" width="{mw}" height="20" fill="{color}"/>'
+            f'<text x="{lw//2}" y="14" fill="#fff" font-family="sans-serif" font-size="11" '
+            f'text-anchor="middle">{esc(label)}</text>'
+            f'<text x="{lw+mw//2}" y="14" fill="#fff" font-family="sans-serif" font-size="11" '
+            f'text-anchor="middle">{esc(message)}</text></svg>')
+def badge_for_audit(audit):
+    st = audit.get("stats", {})
+    if st.get("block"): msg, color = f"{st['block']} blocked", "b00020"
+    elif st.get("approve"): msg, color = f"{st['approve']} to approve", "c49000"
+    else: msg, color = "all allowed", "2f9e44"
+    return {"message": msg, "markdown": badge_markdown(message=msg, color=color),
+            "svg": badge_svg(msg, "#" + color)}
+def audit_diff(old, new):
+    """Compare two audit results (dicts from evaluate). Rows matched by index."""
+    def rows(a): return a.get("results", []) if isinstance(a, dict) else []
+    o, n = rows(old), rows(new)
+    changed = []
+    for i in range(max(len(o), len(n))):
+        a = o[i] if i < len(o) else None
+        b = n[i] if i < len(n) else None
+        va = a.get("verdict") if a else None
+        vb = b.get("verdict") if b else None
+        if va != vb:
+            changed.append({"index": i, "tool": (b or a or {}).get("tool"),
+                            "from": va, "to": vb})
+    def stats(a):
+        s = (a or {}).get("stats") or {}
+        return {k: s.get(k, 0) for k in ("allow", "approve", "block")}
+    so, sn = stats(old), stats(new)
+    return {"changed": changed, "changed_count": len(changed),
+            "stats_from": so, "stats_to": sn,
+            "stats_delta": {k: sn[k] - so[k] for k in so},
+            "same": not changed}
+def what_if(calls, policy=None, changes=None, premium=True):
+    """Try policy changes without saving them. changes keys:
+    cap_call / cap_run / cap_rate (numbers), default_action,
+    block_untrusted (bool), tools ({tool: verdict}), scope_add (list)."""
+    changes = changes or {}
+    base = evaluate(calls, policy, premium=premium)
+    trial_policy = deepcopy(policy) if policy else {}
+    if "cap_call" in changes: trial_policy["max_cost_per_call_usd"] = changes["cap_call"]
+    if "cap_run" in changes: trial_policy["max_cost_per_run_usd"] = changes["cap_run"]
+    if "cap_rate" in changes: trial_policy["max_calls_per_run"] = changes["cap_rate"]
+    if "default_action" in changes: trial_policy["default_action"] = changes["default_action"]
+    if "block_untrusted" in changes:
+        trial_policy["block_untrusted_destructive"] = bool(changes["block_untrusted"])
+    if changes.get("tools"):
+        tools = dict(trial_policy.get("tools") or DEFAULT_POLICY["tools"])
+        tools.update(changes["tools"]); trial_policy["tools"] = tools
+    if changes.get("scope_add"):
+        scopes = list(trial_policy.get("allowed_scopes")
+                      or DEFAULT_POLICY["allowed_scopes"])
+        for sc in changes["scope_add"]:
+            if sc not in scopes: scopes.append(sc)
+        trial_policy["allowed_scopes"] = scopes
+    trial = evaluate(calls, trial_policy, premium=premium)
+    return {"changes": changes, "before": base["stats"], "after": trial["stats"],
+            "diff": audit_diff(base, trial)}
+ONBOARDING = [
+ ("see a sample block", "Run the refund sample and read the reason next to it."),
+ ("check your own log", "Paste or import a real tool-call log."),
+ ("set one rule", "Change one tool verdict or one cap, watch the results move."),
+ ("clear the approval queue", "Approve or reject what needs a human."),
+ ("wire it in", "Proxy in front of the server, or the CLI in CI."),
+ ("share or save", "Copy a share link, or save the policy for the team."),
+]
+def onboarding(done=None):
+    done = set(done or [])
+    steps = [{"step": n, "note": note, "done": n in done} for n, note in ONBOARDING]
+    finished = sum(1 for s in steps if s["done"])
+    return {"steps": steps, "done": finished, "total": len(steps),
+            "percent": round(100 * finished / len(steps)) if steps else 100,
+            "next": next((s["step"] for s in steps if not s["done"]), None)}
+def snippet(name):
+    if name == "github-action":
+        return ("name: mcp-guard\non: [push, pull_request]\njobs:\n  tool-calls:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n"
+                "      - uses: actions/checkout@v4\n"
+                "      - uses: actions/setup-python@v5\n"
+                "        with: {python-version: '3.12'}\n"
+                "      # exit 1 when a call is blocked, so the job fails\n"
+                "      - run: python3 mcpguard.py tool-calls.json --policy policy.json --report\n")
+    if name == "pre-commit":
+        return ("repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n"
+                "    rev: v1.2.0\n    hooks:\n      - id: mcp-guard\n"
+                "        args: [--policy, policy.json]\n")
+    if name == "vscode":
+        return json.dumps({"version": "2.0.0", "tasks": [
+            {"label": "mcp-guard: check tool calls", "type": "shell",
+             "command": "python3 mcpguard.py tool-calls.json --policy policy.json --report",
+             "problemMatcher": [], "group": {"kind": "test", "isDefault": True}},
+            {"label": "mcp-guard: attack library", "type": "shell",
+             "command": "python3 mcpguard.py --attacks", "problemMatcher": []},
+            {"label": "mcp-guard: doctor", "type": "shell",
+             "command": "python3 mcpguard.py --doctor", "problemMatcher": []}]}, indent=2) + "\n"
+    raise ValueError("unknown snippet: " + str(name))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="mcpguard", description="Audit MCP/agent tool calls against a permission policy. Local only.")
     p.add_argument("file", nargs="?", help="JSON file: list of calls, or {calls:[], policy:{}}")
@@ -1254,7 +1423,28 @@ def main(argv=None):
     p.add_argument("--doctor", action="store_true", help="check config/policy/paths and exit")
     p.add_argument("--perf", nargs="?", type=int, const=100, metavar="CALLS", help="rough timing check, CALLS per audit")
     p.add_argument("--risk-by", choices=["user","session"], help="print risk split by user or session")
+    p.add_argument("--gallery", action="store_true", help="list the sample gallery and exit")
+    p.add_argument("--marketplace", action="store_true", help="list policy templates in templates/ and exit")
+    p.add_argument("--share-link", action="store_true", help="print a shareable audit link (log encoded in the fragment, no server)")
+    p.add_argument("--decode-share", metavar="TOKEN_OR_URL", help="decode a share link back to JSON and exit")
+    p.add_argument("--badge", action="store_true", help="print a markdown badge for this audit")
+    p.add_argument("--badge-svg", action="store_true", help="print an SVG badge for this audit")
+    p.add_argument("--diff-audit", metavar="FILE", help="compare this run against a saved audit JSON")
+    p.add_argument("--what-if", metavar="JSON", help='try changes without saving, e.g. {"cap_call": 1}')
+    p.add_argument("--snippet", choices=["github-action","pre-commit","vscode"], help="print a wiring snippet and exit")
+    p.add_argument("--checklist", action="store_true", help="print the getting-started checklist and exit")
     a = p.parse_args(argv)
+    if a.gallery: print(json.dumps(sample_gallery(), indent=2)); return 0
+    if a.marketplace: print(json.dumps(marketplace(), indent=2)); return 0
+    if a.snippet: print(snippet(a.snippet), end=""); return 0
+    if a.checklist:
+        ob = onboarding()
+        for st in ob["steps"]: print(("[x] " if st["done"] else "[ ] ") + st["step"] + " - " + st["note"])
+        print(f"{ob['done']}/{ob['total']} done"); return 0
+    if a.decode_share:
+        try: print(json.dumps(decode_share(a.decode_share), indent=2))
+        except Exception as e: print(str(e), file=sys.stderr); return 2
+        return 0
     if a.check_update: print(json.dumps(check_update(),indent=2)); return 0
     if a.init:
         print(json.dumps(first_run_wizard(a.init_dir,{} if a.yes else None),indent=2)); return 0
@@ -1368,6 +1558,17 @@ def main(argv=None):
         p.print_help(); return 1
     try:
         out = evaluate(calls, policy, premium=premium)
+        if a.share_link: print(json.dumps(share_link(calls, policy), indent=2)); return 0
+        if a.badge: print(badge_for_audit(out)["markdown"]); return 0
+        if a.badge_svg: print(badge_for_audit(out)["svg"]); return 0
+        if a.what_if:
+            try: changes = json.loads(a.what_if)
+            except Exception as e: print("what-if needs JSON: " + str(e), file=sys.stderr); return 2
+            print(json.dumps(what_if(calls, policy, changes, premium=True), indent=2)); return 0
+        if a.diff_audit:
+            old = json.load(open(a.diff_audit))
+            if "results" not in old and isinstance(old.get("audit"), dict): old = old["audit"]
+            print(json.dumps(audit_diff(old, out), indent=2)); return 0
         if a.dry_run:
             print(json.dumps(dry_run(calls, policy, premium=premium), indent=2)); return 0
         if a.shadow_policy:
