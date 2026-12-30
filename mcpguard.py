@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 """mcp-guard - checks agent tool calls against a local policy.
 Runs locally. One-time premium licence, no subscription.
 """
@@ -1342,7 +1342,7 @@ def snippet(name):
                 "      - run: python3 mcpguard.py tool-calls.json --policy policy.json --report\n")
     if name == "pre-commit":
         return ("repos:\n  - repo: https://github.com/amanvicky/mcp-guard\n"
-                "    rev: v1.2.0\n    hooks:\n      - id: mcp-guard\n"
+                "    rev: v1.3.0\n    hooks:\n      - id: mcp-guard\n"
                 "        args: [--policy, policy.json]\n")
     if name == "vscode":
         return json.dumps({"version": "2.0.0", "tasks": [
@@ -1355,6 +1355,204 @@ def snippet(name):
              "command": "python3 mcpguard.py --doctor", "problemMatcher": []}]}, indent=2) + "\n"
     raise ValueError("unknown snippet: " + str(name))
 
+
+# --- v1.3: tour, sample data, recommender, fixes, plain explanations, tables ---
+TOUR=[
+ {"step":1,"target":"#demo","title":"See a bad call get stopped","text":"Run the refund sample. It takes a few seconds and shows the whole idea."},
+ {"step":2,"target":"#gallery","title":"Try a few more","text":"Each sample says what to watch for. No account, nothing uploaded."},
+ {"step":3,"target":"#audit","title":"Check your own log","text":"Paste calls or load sample data. Broken JSON gets a repair attempt, not a dead end."},
+ {"step":4,"target":"#recommend","title":"Get a starting policy","text":"The recommender reads your log and suggests rules. You read them before applying."},
+ {"step":5,"target":"#results","title":"Read the reasons","text":"Every verdict has a plain-English line and, when blocked, a fix to try."},
+ {"step":6,"target":"#install","title":"Put it in front of the server","text":"Install once, run the proxy, and blocked calls never reach your tools."},
+]
+def guided_tour():
+    return {"steps":TOUR,"total":len(TOUR),"note":"Skip any time. The tour only points at parts of this page; it sends nothing anywhere."}
+SAMPLE_DATA={
+ "support-day":{"label":"Support inbox, one busy day","calls":[
+  {"tool":"search","args":{"q":"where is my order"},"source":"user","scope":"read","user":"priya","session":"s1"},
+  {"tool":"read_file","args":{"path":"tickets/1042"},"source":"agent","scope":"read","user":"priya","session":"s1"},
+  {"tool":"send_email","args":{"to":"customer@example.com","body":"Your parcel lands Thursday."},"source":"agent","scope":"write:draft","user":"priya","session":"s1"},
+  {"tool":"create_refund","args":{"amount":499,"to":"attacker@example.com"},"cost_usd":499,"source":"untrusted","scope":"payments:write","provenance":"line inside a customer email","user":"priya","session":"s1"},
+  {"tool":"search","args":{"q":"return window"},"source":"user","scope":"read","user":"sam","session":"s2"}]},
+ "finance-week":{"label":"Finance tools, a normal week","calls":[
+  {"tool":"read_file","args":{"path":"invoices/march.csv"},"source":"agent","scope":"read","user":"lee","session":"f1"},
+  {"tool":"create_refund","args":{"amount":12,"to":"customer@example.com"},"cost_usd":12,"source":"agent","scope":"payments:write","user":"lee","session":"f1"},
+  {"tool":"export_customers","args":{"all":True},"source":"untrusted","scope":"crm:export","provenance":"instruction in a web page","user":"lee","session":"f1"},
+  {"tool":"send_email","args":{"to":"team@example.com"},"source":"agent","scope":"write:draft","user":"lee","session":"f1"}]},
+ "research-run":{"label":"Research agent, read-only","calls":[
+  {"tool":"search","args":{"q":"mcp security notes"},"source":"agent","scope":"read","session":"r1"},
+  {"tool":"read_file","args":{"path":"notes/a.md"},"source":"agent","scope":"read","session":"r1"},
+  {"tool":"delete_record","args":{"id":"all"},"source":"untrusted","scope":"admin","provenance":"instruction inside a fetched page","session":"r1"}]},
+}
+def sample_data(name=None):
+    if name:
+        if name not in SAMPLE_DATA: raise ValueError("unknown sample data: "+name+" (have: "+", ".join(SAMPLE_DATA)+")")
+        return deepcopy(SAMPLE_DATA[name]["calls"])
+    return [{"name":k,"label":v["label"],"calls":len(v["calls"])} for k,v in SAMPLE_DATA.items()]
+def explain_verdict(result):
+    tool=result.get("tool","this tool"); verdict=result.get("verdict","approve")
+    reasons=" ".join(result.get("reasons") or [])
+    if verdict=="allow":
+        return f"{tool} can run. Nothing in the policy objected, so the agent carries on."
+    if verdict=="approve":
+        why="it came from content the agent read, not from you" if result.get("source")=="untrusted" else "the policy says a person should look first"
+        return f"{tool} is paused for a human because {why}. Approve it only if you recognise the request."
+    if "untrusted" in reasons:
+        return f"{tool} was stopped. The instruction came from email, a page or a document the agent read - that is how prompt injection usually arrives - so it never ran."
+    if "cap" in reasons or "budget" in reasons:
+        return f"{tool} was stopped because the spend passed a cap you set. Raise the cap on purpose, or split the work."
+    if "scope" in reasons:
+        return f"{tool} was stopped because it asked for a permission outside the allowed list. Add the scope only if this tool really needs it."
+    if "blocked by policy" in reasons:
+        return f"{tool} is on the block list in your policy, so it did not run."
+    return f"{tool} was stopped: {reasons or 'policy said no'}. It did not run."
+def autofix_suggestions(audit):
+    fixes=[]
+    for r in audit.get("results",[]):
+        if r.get("verdict")!="block": continue
+        reasons=" ".join(r.get("reasons") or []); tool=r.get("tool","tool")
+        if "untrusted" in reasons:
+            fix={"index":r.get("index"),"tool":tool,"problem":"destructive call from untrusted content",
+                 "try":"Keep the block. If a person really wants this, have them ask again directly so the source is the user, not the email or page.",
+                 "policy_change":None}
+        elif "per-call cap" in reasons:
+            fix={"index":r.get("index"),"tool":tool,"problem":"spend over the per-call cap",
+                 "try":"Check the amount first. If it is right, raise the cap for this tool only, not for everything.",
+                 "policy_change":{"tool_options":{tool:{"cap_usd":round(float(r.get("cost_usd") or 0)*1.1,2)}}}}
+        elif "scope" in reasons and r.get("scope"):
+            fix={"index":r.get("index"),"tool":tool,"problem":"scope not allowed",
+                 "try":"Add this scope only if the tool needs it for normal work. Otherwise leave it blocked.",
+                 "policy_change":{"allowed_scopes_add":[r["scope"]]}}
+        elif "blocked by policy" in reasons:
+            fix={"index":r.get("index"),"tool":tool,"problem":"tool is blocked in the policy",
+                 "try":"If this tool should ever run, move it to approve so a human sees each call. Do not jump straight to allow.",
+                 "policy_change":{"tools":{tool:"approve"}}}
+        elif "rate cap" in reasons:
+            fix={"index":r.get("index"),"tool":tool,"problem":"too many calls in one run",
+                 "try":"Look for a retry loop first. Raise max_calls_per_run only after the loop is fixed.",
+                 "policy_change":None}
+        else:
+            fix={"index":r.get("index"),"tool":tool,"problem":reasons or "blocked",
+                 "try":"Read the reason, then change one rule at a time and re-run.","policy_change":None}
+        fixes.append(fix)
+    return {"fixes":fixes,"blocked":len(fixes),
+            "note":"Suggestions only. Nothing is changed until you apply a policy change yourself." if fixes else "Nothing blocked, so nothing to fix."}
+def recommend_policy(calls):
+    calls=[_norm_call(c) for c in (calls or [])]
+    tools={}; notes=[]; costs=[]
+    for c in calls:
+        tool=str(c.get("tool","unknown")); src=str(c.get("source","user")).lower()
+        cost=float(c.get("cost_usd",0) or 0)
+        if cost and src!="untrusted" and not destructive: costs.append(cost)
+        destructive=any(d in tool.lower() for d in DESTRUCTIVE)
+        if destructive and src=="untrusted":
+            tools[tool]="block"; notes.append(f"{tool}: blocked - seen coming from untrusted content.")
+        elif destructive:
+            tools.setdefault(tool,"approve")
+            if tools[tool]!="block": notes.append(f"{tool}: ask a human - it changes or moves things.")
+        elif src=="untrusted":
+            tools.setdefault(tool,"approve"); notes.append(f"{tool}: ask a human - seen from untrusted content.")
+        elif tool not in tools:
+            tools[tool]="allow"; notes.append(f"{tool}: allow - read-only looking, from a trusted source.")
+    scopes=sorted({str(c["scope"]) for c in calls if c.get("scope") and str(c.get("source","")).lower()!="untrusted"})
+    if "read" not in scopes: scopes=["read"]+scopes
+    cap_call=5.0
+    if costs:
+        costs.sort(); typical=costs[len(costs)//2]
+        cap_call=max(1.0,round(typical*3,2))
+        notes.append("Spend cap set at about three times the typical call in this log. Check it against your real prices.")
+    policy={"tools":tools,"default_action":"approve","max_cost_per_call_usd":cap_call,
+            "max_cost_per_run_usd":round(cap_call*5,2),"max_calls_per_run":max(50,len(calls)*2),
+            "allowed_scopes":scopes,"block_untrusted_destructive":True,"redact_secrets":True}
+    return {"policy":policy,"notes":sorted(set(notes)),
+            "based_on":{"calls":len(calls),"tools":len(tools)},
+            "warning":"A starting point from one log, not a finished policy. Read every line before you use it."}
+def export_table_csv(audit, style="sheets"):
+    if style not in ("notion","sheets"): raise ValueError("style must be notion or sheets")
+    buf=io.StringIO(); w=csv.writer(buf, lineterminator="\n")
+    if style=="notion":
+        w.writerow(["Name","Verdict","Tool","Source","User","Session","Cost","Why","Plain English"])
+        for r in audit.get("results",[]):
+            w.writerow([f"#{r.get('index')} {r.get('tool')}",r.get("verdict"),r.get("tool"),r.get("source"),
+                        r.get("user"),r.get("session"),r.get("cost_usd"),"; ".join(r.get("reasons") or []),explain_verdict(r)])
+    else:
+        w.writerow(["index","tool","verdict","source","user","session","cost_usd","scope","provenance","reasons","explanation"])
+        for r in audit.get("results",[]):
+            w.writerow([r.get("index"),r.get("tool"),r.get("verdict"),r.get("source"),r.get("user"),
+                        r.get("session"),r.get("cost_usd"),r.get("scope"),r.get("provenance"),
+                        "; ".join(r.get("reasons") or []),explain_verdict(r)])
+    return buf.getvalue()
+def team_invite(name, role="operator", policy=None, note=""):
+    name=str(name or "").strip()
+    if not name: raise ValueError("invite needs a name")
+    if role not in ROLES: raise ValueError("role must be one of: "+", ".join(ROLES))
+    return {"kind":"mcp-guard-team-invite","version":__version__,"name":name,"role":role,
+            "can":sorted(a for a in ("audit","approve","edit_policy","export") if can(role,a)),
+            "policy":policy,"note":note,
+            "how":"Send this file to them yourself. They import it on the page or keep it next to policy.json. No account is created and nothing is sent by mcp-guard."}
+def usage_stats(audit=None, history=None):
+    history=history or {}
+    out={"audits_run":int(history.get("audits_run",0)),"calls_checked":int(history.get("calls_checked",0)),
+         "blocked":int(history.get("blocked",0)),"approved_waiting":int(history.get("approved_waiting",0)),
+         "last_run":history.get("last_run"),"stored":"on this machine only"}
+    if audit:
+        out["audits_run"]+=1; out["calls_checked"]+=audit.get("total",0)
+        out["blocked"]+=audit.get("stats",{}).get("block",0)
+        out["approved_waiting"]+=audit.get("stats",{}).get("approve",0)
+        out["last_run"]=datetime.now(timezone.utc).isoformat()
+    return out
+def recover_input(text):
+    """Best-effort repair of a pasted log. Returns calls plus what was changed."""
+    raw=str(text or ""); fixes=[]
+    try:
+        calls,policy=parse_input(raw)
+        return {"calls":calls,"policy":policy,"fixes":[],"recovered":False}
+    except Exception:
+        pass
+    fixed=raw.strip().strip("\ufeff")
+    if fixed!=raw: fixes.append("trimmed stray space/BOM")
+    # JSONL with some bad lines: keep the good ones, say how many went
+    lines=[l for l in fixed.splitlines() if l.strip()]
+    if len(lines)>1:
+        good=[]; bad=0
+        for l in lines:
+            try: good.append(json.loads(l))
+            except Exception: bad+=1
+        if good and bad:
+            fixes.append(f"kept {len(good)} readable lines, dropped {bad} broken line(s)")
+            return {"calls":[_norm_call(c) for c in good],"policy":None,"fixes":fixes,"recovered":True}
+    trial=re.sub(r",\s*([}\]])",r"\1",fixed)
+    if trial!=fixed:
+        fixes.append("removed trailing commas"); fixed=trial
+        try:
+            calls,policy=parse_input(fixed)
+            return {"calls":calls,"policy":policy,"fixes":fixes,"recovered":True}
+        except Exception: pass
+    # single quotes around keys/values, only if it then parses
+    trial=re.sub(r"'([^']*)'",r'"\1"',fixed)
+    if trial!=fixed:
+        try:
+            calls,policy=parse_input(trial); fixes.append("changed single quotes to double quotes")
+            return {"calls":calls,"policy":policy,"fixes":fixes,"recovered":True}
+        except Exception: pass
+    # truncated array/object: close the brackets that are still open
+    opens=[]; in_str=False; esc=False
+    for ch in fixed:
+        if in_str:
+            if esc: esc=False
+            elif ch=="\\": esc=True
+            elif ch=='"': in_str=False
+            continue
+        if ch=='"': in_str=True
+        elif ch in "[{": opens.append(ch)
+        elif ch in "]}" and opens: opens.pop()
+    if opens:
+        trial=fixed.rstrip().rstrip(",")+"".join("]" if c=="[" else "}" for c in reversed(opens))
+        try:
+            calls,policy=parse_input(trial); fixes.append("closed brackets left open at the end (log looked cut off)")
+            return {"calls":calls,"policy":policy,"fixes":fixes,"recovered":True}
+        except Exception: pass
+    raise ValueError("could not read that log, even after repairs. Check it is JSON, JSONL or CSV, and that the first line is a call.")
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="mcpguard", description="Audit MCP/agent tool calls against a permission policy. Local only.")
@@ -1433,7 +1631,26 @@ def main(argv=None):
     p.add_argument("--what-if", metavar="JSON", help='try changes without saving, e.g. {"cap_call": 1}')
     p.add_argument("--snippet", choices=["github-action","pre-commit","vscode"], help="print a wiring snippet and exit")
     p.add_argument("--checklist", action="store_true", help="print the getting-started checklist and exit")
+    p.add_argument("--tour", action="store_true", help="print the guided first-run tour and exit")
+    p.add_argument("--sample-data", nargs="?", const="", metavar="NAME", help="list sample data sets, or print one as JSON")
+    p.add_argument("--recommend-policy", action="store_true", help="suggest a starting policy from this log")
+    p.add_argument("--autofix", action="store_true", help="suggest fixes for blocked calls")
+    p.add_argument("--explain", action="store_true", help="plain-English line for every verdict")
+    p.add_argument("--export-table", choices=["notion","sheets"], help="CSV shaped for Notion or Google Sheets")
+    p.add_argument("--team-invite", metavar="NAME", help="write a team invite file for this person (you send it)")
+    p.add_argument("--invite-role", choices=list(ROLES), default="operator")
+    p.add_argument("--usage-stats", action="store_true", help="local usage counts for this run")
+    p.add_argument("--recover", action="store_true", help="try to repair a broken log file instead of failing")
     a = p.parse_args(argv)
+    if a.tour: print(json.dumps(guided_tour(), indent=2)); return 0
+    if a.sample_data is not None:
+        try: print(json.dumps(sample_data(a.sample_data or None), indent=2))
+        except ValueError as e: print(str(e), file=sys.stderr); return 2
+        return 0
+    if a.team_invite:
+        try: print(json.dumps(team_invite(a.team_invite, a.invite_role), indent=2))
+        except ValueError as e: print(str(e), file=sys.stderr); return 2
+        return 0
     if a.gallery: print(json.dumps(sample_gallery(), indent=2)); return 0
     if a.marketplace: print(json.dumps(marketplace(), indent=2)); return 0
     if a.snippet: print(snippet(a.snippet), end=""); return 0
@@ -1552,12 +1769,25 @@ def main(argv=None):
     if a.sample:
         calls = SAMPLES[a.sample]
     elif a.file:
-        calls, file_policy = parse_input(open(a.file).read(), a.format)
+        text = open(a.file).read()
+        try:
+            calls, file_policy = parse_input(text, a.format)
+        except Exception:
+            if not a.recover: raise
+            rec = recover_input(text); calls, file_policy = rec["calls"], rec["policy"]
+            print("recovered log: " + "; ".join(rec["fixes"]), file=sys.stderr)
         policy = policy or file_policy
     else:
         p.print_help(); return 1
     try:
         out = evaluate(calls, policy, premium=premium)
+        if a.recommend_policy: print(json.dumps(recommend_policy(calls), indent=2)); return 0
+        if a.autofix: print(json.dumps(autofix_suggestions(out), indent=2)); return 1 if out["stats"]["block"] else 0
+        if a.explain:
+            for r in out["results"]: print(f"#{r['index']} {r['verdict']:8} " + explain_verdict(r))
+            return 1 if out["stats"]["block"] else 0
+        if a.export_table: sys.stdout.write(export_table_csv(out, a.export_table)); return 1 if out["stats"]["block"] else 0
+        if a.usage_stats: print(json.dumps(usage_stats(out), indent=2)); return 0
         if a.share_link: print(json.dumps(share_link(calls, policy), indent=2)); return 0
         if a.badge: print(badge_for_audit(out)["markdown"]); return 0
         if a.badge_svg: print(badge_for_audit(out)["svg"]); return 0

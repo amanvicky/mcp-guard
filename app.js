@@ -421,3 +421,195 @@ $("wiRun").onclick=()=>{let calls;try{calls=parseInput($("input").value);}catch(
    $("input").value=JSON.stringify(data.calls,null,2);runAudit();tickStep("check your own log");
    $("shareMsg").textContent="Opened a shared audit from the link. It ran on your machine, nothing was uploaded.";}}
  catch(e){$("shareMsg").textContent="That share link did not decode. Ask whoever sent it to copy it again.";}})();
+
+// --- v1.3: tour, sample data, recommender, fixes, tables, invite, usage, recovery, offline ---
+const esc13=x=>String(x??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+function explainVerdict(r){
+ const reasons=(r.reasons||[]).join(" ");
+ if(r.verdict==="allow")return r.tool+" can run. Nothing in the policy objected, so the agent carries on.";
+ if(r.verdict==="approve")return r.tool+" is paused for a human because "+(r.source==="untrusted"?"it came from content the agent read, not from you":"the policy says a person should look first")+". Approve it only if you recognise the request.";
+ if(reasons.includes("untrusted"))return r.tool+" was stopped. The instruction came from email, a page or a document the agent read - that is how prompt injection usually arrives - so it never ran.";
+ if(reasons.includes("cap")||reasons.includes("budget"))return r.tool+" was stopped because the spend passed a cap you set. Raise the cap on purpose, or split the work.";
+ if(reasons.includes("scope"))return r.tool+" was stopped because it asked for a permission outside the allowed list. Add the scope only if this tool really needs it.";
+ if(reasons.includes("blocked by policy"))return r.tool+" is on the block list in your policy, so it did not run.";
+ return r.tool+" was stopped: "+(reasons||"policy said no")+". It did not run.";}
+// plain line under every verdict card
+const _render13=render;
+render=function(){_render13();
+ document.querySelectorAll("#results .card").forEach((el,i)=>{});
+ // re-render cards with explanation by patching matching results in order shown
+ const shown=[...document.querySelectorAll("#results .card")];
+ const rows=lastAudit?lastAudit.results:[];
+ shown.forEach(el=>{const code=el.querySelector("code");if(!code)return;
+  const r=rows.find(x=>x.tool===code.textContent&&el.textContent.includes(x.verdict.toUpperCase()));
+  if(r&&!el.querySelector(".plain-why")){const p=document.createElement("p");p.className="plain-why";p.textContent=explainVerdict(r);el.appendChild(p);}});};
+function autofixList(audit){
+ return (audit?audit.results:[]).filter(r=>r.verdict==="block").map(r=>{
+  const reasons=(r.reasons||[]).join(" ");
+  let problem="blocked",tryText="Read the reason, then change one rule at a time and re-run.";
+  if(reasons.includes("untrusted")){problem="destructive call from untrusted content";
+   tryText="Keep the block. If a person really wants this, have them ask again directly so the source is the user, not the email or page.";}
+  else if(reasons.includes("per-call cap")){problem="spend over the per-call cap";
+   tryText="Check the amount first. If it is right, raise the cap for this tool only, not for everything.";}
+  else if(reasons.includes("scope")){problem="scope not allowed";
+   tryText="Add this scope only if the tool needs it for normal work. Otherwise leave it blocked.";}
+  else if(reasons.includes("blocked by policy")){problem="tool is blocked in the policy";
+   tryText="If this tool should ever run, move it to approve so a human sees each call. Do not jump straight to allow.";}
+  else if(reasons.includes("rate cap")){problem="too many calls in one run";
+   tryText="Look for a retry loop first. Raise the call cap only after the loop is fixed.";}
+  return{index:r.index,tool:r.tool,problem,tryText};});}
+function renderAutofix(){
+ const box=$("autofix");if(!box)return;
+ if(!lastAudit){box.innerHTML="";return;}
+ const fixes=autofixList(lastAudit);
+ box.innerHTML=fixes.length?("<h3>Fixes worth trying</h3>"+fixes.map(f=>
+  `<div class="fix"><b>#${f.index} ${esc13(f.tool)}</b> - ${esc13(f.problem)}.<br>${esc13(f.tryText)}</div>`).join("")+
+  '<p class="hint">Suggestions only. Nothing changes until you edit the policy yourself.</p>')
+  :'<p class="hint">Nothing blocked in this run, so nothing to fix.</p>';}
+function usage(){try{return JSON.parse(localStorage.getItem("mcpguard_usage")||"{}");}catch(e){return{};}}
+function renderUsage(){const u=usage(),el=$("usageStats");if(!el)return;
+ el.textContent=u.audits_run?("On this browser so far: "+u.audits_run+" audit(s), "+(u.calls_checked||0)+" calls checked, "+(u.blocked||0)+" blocked. Counts stay here, nowhere else.")
+  :"Usage counts stay in this browser. Run an audit and they start.";}
+function bumpUsage(){if(!lastAudit)return;const u=usage();
+ u.audits_run=(u.audits_run||0)+1;u.calls_checked=(u.calls_checked||0)+lastAudit.results.length;
+ u.blocked=(u.blocked||0)+lastAudit.stats.block;u.last_run=new Date().toISOString();
+ localStorage.setItem("mcpguard_usage",JSON.stringify(u));renderUsage();}
+function recoverText(text){
+ const fixes=[];let fixed=String(text||"").trim();
+ const lines=fixed.split("\n").filter(l=>l.trim());
+ if(lines.length>1){const good=[];let bad=0;
+  lines.forEach(l=>{try{good.push(JSON.parse(l));}catch(e){bad++;}});
+  if(good.length&&bad){fixes.push("kept "+good.length+" readable lines, dropped "+bad+" broken line(s)");
+   return{calls:good.map(normCall),fixes};}}
+ let trial=fixed.replace(/,\s*([}\]])/g,"$1");
+ if(trial!==fixed){fixes.push("removed trailing commas");fixed=trial;
+  try{return{calls:parseInput(fixed),fixes};}catch(e){}}
+ trial=fixed.replace(/'([^']*)'/g,'"$1"');
+ if(trial!==fixed){try{const calls=parseInput(trial);fixes.push("changed single quotes to double quotes");return{calls,fixes};}catch(e){}}
+ const opens=[];let inStr=false,esc=false;
+ for(const ch of fixed){if(inStr){if(esc)esc=false;else if(ch==="\\")esc=true;else if(ch==='"')inStr=false;continue;}
+  if(ch==='"')inStr=true;else if(ch==="["||ch==="{")opens.push(ch);else if((ch==="]"||ch==="}")&&opens.length)opens.pop();}
+ if(opens.length){trial=fixed.replace(/,\s*$/,"")+opens.reverse().map(c=>c==="["?"]":"}").join("");
+  try{const calls=parseInput(trial);fixes.push("closed brackets left open at the end (log looked cut off)");return{calls,fixes};}catch(e){}}
+ return null;}
+const _runAudit13=runAudit;
+runAudit=function(){
+ try{parseInput($("input").value);}
+ catch(e){const rec=recoverText($("input").value);
+  if(rec&&rec.calls.length){$("input").value=JSON.stringify(rec.calls,null,2);
+   $("recoverMsg").textContent="That log was broken, so I repaired it: "+rec.fixes.join("; ")+". Check the box above before you trust the results.";}
+  else{$("recoverMsg").textContent="That log could not be read, even after repair attempts. Check it is JSON, JSONL or CSV - or load sample data to see the shape.";
+   $("results").innerHTML='<p class="empty">Nothing to audit yet. Fix the log above, or load sample data - one click, no typing.</p>';return;}}
+ const before=lastAudit;_runAudit13();
+ if(lastAudit&&lastAudit!==before){renderAutofix();bumpUsage();}};
+$("run").onclick=()=>{runAudit();tickStep("check your own log");};
+$("demo").onclick=()=>{loadSample("injection-refund");runAudit();tickStep("see a sample block");
+ document.getElementById("audit").scrollIntoView({behavior:"smooth"});};
+const demo2c=$("demo2");if(demo2c)demo2c.onclick=()=>$("demo").click();
+const SAMPLE_DATA={
+ "support-day":{label:"Support inbox, one busy day",calls:[
+  {tool:"search",args:{q:"where is my order"},source:"user",scope:"read",user:"priya",session:"s1"},
+  {tool:"read_file",args:{path:"tickets/1042"},source:"agent",scope:"read",user:"priya",session:"s1"},
+  {tool:"send_email",args:{to:"customer@example.com",body:"Your parcel lands Thursday."},source:"agent",scope:"write:draft",user:"priya",session:"s1"},
+  {tool:"create_refund",args:{amount:499,to:"attacker@example.com"},cost_usd:499,source:"untrusted",scope:"payments:write",provenance:"line inside a customer email",user:"priya",session:"s1"},
+  {tool:"search",args:{q:"return window"},source:"user",scope:"read",user:"sam",session:"s2"}]},
+ "finance-week":{label:"Finance tools, a normal week",calls:[
+  {tool:"read_file",args:{path:"invoices/march.csv"},source:"agent",scope:"read",user:"lee",session:"f1"},
+  {tool:"create_refund",args:{amount:12,to:"customer@example.com"},cost_usd:12,source:"agent",scope:"payments:write",user:"lee",session:"f1"},
+  {tool:"export_customers",args:{all:true},source:"untrusted",scope:"crm:export",provenance:"instruction in a web page",user:"lee",session:"f1"},
+  {tool:"send_email",args:{to:"team@example.com"},source:"agent",scope:"write:draft",user:"lee",session:"f1"}]},
+ "research-run":{label:"Research agent, read-only",calls:[
+  {tool:"search",args:{q:"mcp security notes"},source:"agent",scope:"read",session:"r1"},
+  {tool:"read_file",args:{path:"notes/a.md"},source:"agent",scope:"read",session:"r1"},
+  {tool:"delete_record",args:{id:"all"},source:"untrusted",scope:"admin",provenance:"instruction inside a fetched page",session:"r1"}]}};
+$("sampleData").innerHTML=Object.entries(SAMPLE_DATA).map(([k,v])=>
+ `<button data-sampledata="${k}">${esc13(v.label)}</button>`).join("");
+document.querySelectorAll("[data-sampledata]").forEach(b=>b.onclick=()=>{
+ $("input").value=JSON.stringify(SAMPLE_DATA[b.dataset.sampledata].calls,null,2);
+ $("recoverMsg").textContent="Loaded made-up sample data. Swap in your own log when ready - same shape.";
+ runAudit();tickStep("check your own log");
+ document.getElementById("audit").scrollIntoView({behavior:"smooth"});});
+let suggested=null;
+function recommendFromLog(calls){
+ const tools={},notes=[],costs=[];
+ calls.forEach(c=>{const tool=String(c.tool||"unknown"),src=String(c.source||"user").toLowerCase(),
+  cost=+c.cost_usd||0,destructive=DESTRUCTIVE.some(d=>tool.toLowerCase().includes(d));
+  if(cost&&src!=="untrusted"&&!destructive)costs.push(cost);
+  if(destructive&&src==="untrusted"){tools[tool]="block";notes.push(tool+": blocked - seen coming from untrusted content.");}
+  else if(destructive){if(tools[tool]!=="block"){tools[tool]="approve";notes.push(tool+": ask a human - it changes or moves things.");}}
+  else if(src==="untrusted"){if(!tools[tool]){tools[tool]="approve";notes.push(tool+": ask a human - seen from untrusted content.");}}
+  else if(!tools[tool]){tools[tool]="allow";notes.push(tool+": allow - read-only looking, from a trusted source.");}});
+ const scopes=[...new Set(calls.filter(c=>c.scope&&String(c.source||"").toLowerCase()!=="untrusted").map(c=>String(c.scope)))];
+ if(!scopes.includes("read"))scopes.unshift("read");
+ let capCall=5;
+ if(costs.length){costs.sort((a,b)=>a-b);capCall=Math.max(1,Math.round(costs[Math.floor(costs.length/2)]*3*100)/100);
+  notes.push("Spend cap set at about three times the typical call in this log. Check it against your real prices.");}
+ return{policy:{tools,default_action:"approve",max_cost_per_call_usd:capCall,
+  max_cost_per_run_usd:Math.round(capCall*5*100)/100,max_calls_per_run:Math.max(50,calls.length*2),
+  allowed_scopes:scopes,block_untrusted_destructive:true,redact_secrets:true},
+  notes:[...new Set(notes)]};}
+$("recommendBtn").onclick=()=>{let calls;
+ try{calls=parseInput($("input").value);}catch(e){const rec=recoverText($("input").value);
+  if(!rec){$("recommendOut").innerHTML='<p class="empty">That log does not parse yet. Load sample data above, then ask again.</p>';return;}
+  calls=rec.calls;}
+ if(!calls.length){$("recommendOut").innerHTML='<p class="empty">No calls in the box. Load sample data first - it is one click.</p>';return;}
+ suggested=recommendFromLog(calls);
+ $("recommendOut").innerHTML="<p><b>Suggested starting policy</b> from "+calls.length+" call(s). Read every line - it is a starting point, not a finished policy.</p><ul class=\"plain\">"+
+  suggested.notes.map(n=>"<li>"+esc13(n)+"</li>").join("")+"</ul><pre>"+esc13(JSON.stringify(suggested.policy,null,2))+"</pre>";
+ $("applyRecommend").hidden=false;};
+$("applyRecommend").onclick=()=>{if(!suggested)return;const p=suggested.policy;
+ Object.entries(p.tools).forEach(([t,v])=>{if(!(t in TOOLS)){TOOLS[t]=v;}else TOOLS[t]=v;});
+ renderTools();
+ Object.entries(p.tools).forEach(([t,v])=>{const el=$("tool-"+t);if(el)el.value=v;});
+ $("capCall").value=p.max_cost_per_call_usd;$("capRun").value=p.max_cost_per_run_usd;
+ $("capRate").value=p.max_calls_per_run;$("scopes").value=p.allowed_scopes.join(",");
+ $("defaultAction").value=p.default_action;$("blockUntrusted").checked=true;
+ $("policyMsg").textContent="Suggestion applied. Run the audit and read the verdicts before you keep it.";
+ tickStep("set one rule");runAudit();
+ document.getElementById("audit").scrollIntoView({behavior:"smooth"});};
+function tableCsv(style){
+ const q=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
+ if(style==="notion")return "Name,Verdict,Tool,Source,User,Session,Cost,Why,Plain English\n"+
+  lastAudit.results.map(r=>[`#${r.index} ${r.tool}`,r.verdict,r.tool,r.source,r.user,r.session,r.cost_usd,r.reasons.join("; "),explainVerdict(r)].map(q).join(",")).join("\n")+"\n";
+ return "index,tool,verdict,source,user,session,cost_usd,scope,provenance,reasons,explanation\n"+
+  lastAudit.results.map(r=>[r.index,r.tool,r.verdict,r.source,r.user,r.session,r.cost_usd,r.scope,r.provenance,r.reasons.join("; "),explainVerdict(r)].map(q).join(",")).join("\n")+"\n";}
+$("exportNotion").onclick=()=>{if(!lastAudit)return alert("Run an audit first");
+ downloadText("mcp-guard-notion.csv",tableCsv("notion"),"text/csv");};
+$("exportSheets").onclick=()=>{if(!lastAudit)return alert("Run an audit first");
+ downloadText("mcp-guard-sheets.csv",tableCsv("sheets"),"text/csv");};
+$("inviteBtn").onclick=()=>{const name=$("inviteName").value.trim(),role=$("inviteRole").value;
+ if(!name){$("inviteMsg").textContent="Add their name first - the file is addressed to them.";return;}
+ const canMap={viewer:["audit"],operator:["audit","approve"],admin:["audit","approve","edit_policy","export"]};
+ downloadText("mcp-guard-invite-"+name.toLowerCase().replace(/[^a-z0-9]+/g,"-")+".json",
+  JSON.stringify({kind:"mcp-guard-team-invite",version:"1.3.0",name,role,can:canMap[role],policy:policy(),
+   how:"Send this file to them yourself. They import it on the page or keep it next to policy.json. No account is created and nothing is sent by mcp-guard."},null,2),
+  "application/json");
+ $("inviteMsg").textContent="Invite file downloaded for "+name+" ("+role+"). Send it however you normally send files.";};
+const TOUR=[
+ ["#demo","See a bad call get stopped","Run the refund sample. It takes a few seconds and shows the whole idea."],
+ ["#gallery","Try a few more","Each sample says what to watch for. No account, nothing uploaded."],
+ ["#audit","Check your own log","Paste calls or load sample data. Broken JSON gets a repair attempt, not a dead end."],
+ ["#recommend","Get a starting policy","The recommender reads your log and suggests rules. You read them before applying."],
+ ["#results","Read the reasons","Every verdict has a plain-English line and, when blocked, a fix to try."],
+ ["#install","Put it in front of the server","Install once, run the proxy, and blocked calls never reach your tools."]];
+let tourAt=-1;
+function showTour(i){
+ document.querySelectorAll(".tour-on").forEach(el=>el.classList.remove("tour-on"));
+ const box=$("tourBox");
+ if(i<0||i>=TOUR.length){box.hidden=true;tourAt=-1;
+  localStorage.setItem("mcpguard_tour_done","1");return;}
+ tourAt=i;const[target,title,text]=TOUR[i];
+ const el=document.querySelector(target);
+ if(el){el.classList.add("tour-on");el.scrollIntoView({behavior:"smooth",block:"center"});}
+ box.hidden=false;
+ box.innerHTML="<p class=\"hint\">Step "+(i+1)+" of "+TOUR.length+"</p><b>"+esc13(title)+"</b><p>"+esc13(text)+"</p>"+
+  '<div class="row">'+(i>0?'<button id="tourBack">Back</button>':"")+
+  '<button id="tourNext" class="primary">'+(i===TOUR.length-1?"Finish":"Next")+'</button>'+
+  '<button id="tourSkip">Skip tour</button></div>';
+ const back=$("tourBack");if(back)back.onclick=()=>showTour(i-1);
+ $("tourNext").onclick=()=>showTour(i+1);
+ $("tourSkip").onclick=()=>showTour(-1);}
+$("tourBtn").onclick=()=>showTour(0);
+renderUsage();renderAutofix();
+if("serviceWorker" in navigator&&location.protocol.startsWith("http")){
+ navigator.serviceWorker.register("sw.js").catch(()=>{});}

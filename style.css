@@ -70,3 +70,12 @@ body.dark .relief,body.dark .cta-line{color:#bbb}
 #checkBar{color:#fff;font-size:13px;justify-content:center}
 #marketplace .card{margin:7px 0}
 body.dark .empty{background:#222;color:#bbb;border-color:#555}
+
+/* v1.3: tour highlight, plain explanation, fixes */
+.tour-on{outline:3px solid #1c6b2a;outline-offset:4px}
+#tourBox{border:1px solid #1c6b2a;background:#fff;padding:14px;margin:12px 0;max-width:640px}
+body.dark #tourBox{background:#222}
+.plain-why{color:#333;margin:5px 0}
+body.dark .plain-why{color:#ccc}
+.fix{border-left:4px solid #2050a0;background:#fff;padding:9px 12px;margin:7px 0}
+body.dark .fix{background:#222}

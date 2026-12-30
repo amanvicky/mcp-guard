@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.3.0
+- Guided first-run tour on the page, sample data sets shaped like real logs
+- Policy recommender from a log, with notes; apply is a separate click
+- Plain-English verdict lines, auto-fix suggestions for blocked calls
+- Notion / Google Sheets CSV export, team invite file, local usage counts
+- Broken-log repair (page and --recover), offline PWA (manifest + service worker)
+
 ## v1.2.0
 - Sample gallery with notes, one click to run (--gallery)
 - Policy templates in templates/: two free starters, premium pack listed (--marketplace)

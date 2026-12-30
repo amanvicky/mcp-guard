@@ -1,17 +1,17 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>mcp-guard - check agent tool calls before they run</title><link rel="stylesheet" href="style.css"><meta name="description" content="Checks AI agent / MCP tool calls against a local policy: allow, approve, or block.">
+<title>mcp-guard - check agent tool calls before they run</title><link rel="stylesheet" href="style.css"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg" type="image/svg+xml"><meta name="theme-color" content="#1c6b2a"><meta name="description" content="Checks AI agent / MCP tool calls against a local policy: allow, approve, or block.">
 <body>
 <a class="skip" href="#audit">Skip to the audit tool</a>
 <header class="hero"><nav><b>mcp-guard</b><span id="tier" class="badge">free tier</span></nav>
 <h1>Your agent read an email. Now it wants to send a refund.</h1>
 <p class="sub">That is the moment this tool is for. Each tool call your agent proposes gets allow / approve / block from rules you set, before it runs, with the reason written next to it. One blocked refund or customer export pays for the bother of setting it up.</p>
-<div class="row"><button id="demo" class="primary big">See a bad refund get blocked</button><a class="btn" href="#audit">Check my own log instead</a></div>
+<div class="row"><button id="demo" class="primary big">See a bad refund get blocked</button><a class="btn" href="#audit">Check my own log instead</a><button id="tourBtn">New here? Take the 1-minute tour</button></div><div id="tourBox" hidden></div>
 <p class="trust">Takes about 30 seconds. Free up to 100 calls per audit, no account, nothing uploaded - this page runs on your machine. Premium is one-time if you later want the limits gone.</p>
 <p class="relief">After the sample: paste a real log, keep the default rules or tighten them, and look at the approval queue. Those are the calls a person should see.</p>
 <ul class="plain"><li>Destructive calls from untrusted content get blocked (refund, export, delete, transfer).</li><li>Spend caps per call and per run, plus a call-rate cap for loops.</li><li>Every verdict keeps its provenance; secrets in args are redacted in the log.</li></ul></header>
 <main id="main">
 <section class="proof"><h2>What you can check yourself</h2>
-<p>No user counts or logos here - this is a small tool, not a platform. What exists: the code is in the repo to read, 89 tests in <code>tests/</code> (including fuzz tests with junk input), and a hand-written attack set in <code>bench.py</code>. That bench is a sanity check by the same person who wrote the rules, so treat the numbers that way.</p>
+<p>No user counts or logos here - this is a small tool, not a platform. What exists: the code is in the repo to read, 100+ tests in <code>tests/</code> (including fuzz tests with junk input), and a hand-written attack set in <code>bench.py</code>. That bench is a sanity check by the same person who wrote the rules, so treat the numbers that way.</p>
 <ol class="steps"><li><b>See it block something</b> - the refund sample above.</li><li><b>Check your own log</b> - paste or import it below.</li><li><b>Set the rules</b> - defaults are sensible; prod can be stricter.</li><li><b>Wire it in</b> - proxy in front of your server, or the CLI in CI.</li></ol></section>
 
 
@@ -21,8 +21,15 @@
 
 <section id="audit"><h2>1. Tool calls</h2>
 <div class="row" id="samples"></div>
+<p class="hint">Or load a small made-up day of work - closer to a real log than one attack on its own:</p>
+<div class="row" id="sampleData"></div><p id="recoverMsg" class="hint" role="status" aria-live="polite"></p>
 <textarea id="input" rows="11" spellcheck="false" aria-label="Tool calls JSON"></textarea>
 <label>Import log file — JSON, JSONL, CSV, OpenAI / LangChain traces <input type="file" id="file" accept=".json,.jsonl,.csv,.txt"></label><p class="hint">Formats auto-detected. Add <code>"session"</code> per call to group runs. Shortcuts: <kbd>Ctrl/⌘+Enter</kbd> run · <kbd>/</kbd> search · <kbd>d</kbd> demo · <kbd>?</kbd> help</p><p id="shortcutHelp" class="hint" hidden>Ctrl/⌘+Enter run audit · / focus search · d live demo · a approval queue · ? toggle this help</p></section>
+
+<section id="recommend"><h2>Not sure where to start?</h2>
+<p class="hint">Let the page read the log above and suggest a starting policy. It shows its working, and nothing changes until you press apply. That order matters - read first, trust second.</p>
+<div class="row"><button id="recommendBtn" class="primary">Suggest a policy from this log</button><button id="applyRecommend" hidden>Apply suggestion</button></div>
+<div id="recommendOut"><p class="empty">No suggestion yet. Load sample data or paste a log, then ask for one.</p></div></section>
 
 <section><h2>2. Policy <small>defaults first, templates are premium</small></h2>
 <p class="hint">Start with the defaults. Change one thing at a time and watch the verdicts move - that is faster than reading docs.</p>
@@ -62,6 +69,9 @@
 <div class="row"><button id="shareBtn">Copy shareable audit link</button><button id="badgeBtn">Copy badge for my README</button><button id="diffBtn">Compare with previous run</button></div>
 <p id="shareMsg" class="hint" role="status" aria-live="polite">The share link carries the log inside it (secrets redacted, no server). Only send it to people who may see the log.</p>
 <div id="diffOut"></div>
+<div id="autofix"></div>
+<div class="row"><button id="exportNotion">Export CSV for Notion</button><button id="exportSheets">Export CSV for Google Sheets</button></div>
+<p class="hint">CSV opens in either. Notion gets a Name column first, Sheets gets flat columns for sorting.</p>
 <details><summary>What if I changed the rules?</summary><p class="hint">Try a change here first. Nothing is saved until you edit the policy above.</p>
 <div class="grid"><label>Spend cap per call <input id="wiCap" type="number" step="0.5" placeholder="leave blank = current"></label>
 <label>Unknown tools <select id="wiDefault"><option value="">current</option><option>allow</option><option>approve</option><option>block</option></select></label>
@@ -110,6 +120,12 @@
 <section><h2>Why I built this</h2>
 <p>An agent I was testing read a support email that politely asked it to refund an order to a different card. It nearly did. Prompt tweaks didn't feel like a real answer, so the check moved outside the model: rules, caps, and a log a person can read afterwards. That's all this is.</p>
 <p>If your agent only searches and reads, you probably don't need it. If it can send, refund, export or delete, you might.</p></section>
+
+<section id="team"><h2>Pass it to a teammate</h2>
+<p class="hint">Make an invite file with their name and role, then send it however you normally send files. This page sends nothing and creates no account.</p>
+<div class="row"><input id="inviteName" placeholder="Their name" style="flex:2"><select id="inviteRole" style="flex:1"><option>viewer</option><option selected>operator</option><option>admin</option></select><button id="inviteBtn">Download invite file</button></div>
+<p id="inviteMsg" class="hint" role="status" aria-live="polite"></p>
+<p class="hint" id="usageStats">Usage counts stay in this browser.</p></section>
 
 <section id="upgrade"><h2>Premium</h2>
 <p>Free is the whole checker with a 100-call limit per audit - enough to see if it catches anything in your logs. Premium removes that limit and adds the reporting and team bits. Same tool, no subscription, pay once and the key is yours.</p>

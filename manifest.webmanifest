@@ -1,0 +1,11 @@
+{
+  "name": "mcp-guard",
+  "short_name": "mcp-guard",
+  "description": "Check agent tool calls before they run. Works offline after the first load.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#faf9f6",
+  "theme_color": "#1c6b2a",
+  "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}

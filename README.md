@@ -82,3 +82,10 @@ no server), a README badge, audit diff between runs, a what-if
 simulator, and GitHub Action / pre-commit / VS Code snippets.
 See docs/v1.2.md. Try: --gallery, --marketplace, --checklist,
 --snippet github-action.
+
+v1.3 is about the first five minutes: a guided tour, sample data shaped
+like a real log, a policy recommender that shows its working, plain
+English under every verdict, fixes for blocked calls, Notion/Sheets CSV,
+a team invite file you send yourself, local usage counts, broken-log
+repair, and offline use after the first load. See docs/v1.3.md.
+Try: --tour, --sample-data, --recommend-policy, --explain, --autofix.
