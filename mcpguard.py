@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""MCP Guard — local permission proxy + audit vault for AI agent tool calls.
-Local-first, BYOK, zero server cost. One-time premium licence, no subscription.
+"""MCP Guard — checks agent tool calls against a local policy.
+Runs locally. One-time premium licence, no subscription.
 """
 import argparse, csv, hashlib, io, json, re, statistics, sys
 from copy import deepcopy
@@ -46,7 +46,7 @@ def verify_licence(key):
 def evaluate(calls, policy=None, premium=False):
     policy = {**deepcopy(DEFAULT_POLICY), **(policy or {})}
     if not premium and len(calls) > FREE_CALL_LIMIT:
-        raise ValueError(f"Free tier limit is {FREE_CALL_LIMIT} calls per audit. Premium unlocks unlimited audits.")
+        raise ValueError(f"Free tier limit is {FREE_CALL_LIMIT} calls per audit. Premium removes that limit.")
     results, spend = [], 0.0
     for i, call in enumerate(calls):
         tool = str(call.get("tool", "unknown"))
@@ -256,8 +256,8 @@ COMPLIANCE_MAP = [
     {"framework": "SOC 2", "control": "CC7.2", "name": "System monitoring", "evidence": "Provenance audit trail, anomaly flags (burst/unusual tool/amount spike), risk score"},
     {"framework": "SOC 2", "control": "CC8.1", "name": "Change management", "evidence": "Versioned policy export + approval decision log"},
     {"framework": "HIPAA", "control": "164.312(a)(1)", "name": "Access control", "evidence": "Scope allow-list and per-tool verdicts before execution"},
-    {"framework": "HIPAA", "control": "164.312(b)", "name": "Audit controls", "evidence": "Redacted audit vault export with provenance per call"},
-    {"framework": "HIPAA", "control": "164.312(e)(1)", "name": "Transmission security", "evidence": "Local-first: keys/logs never leave the machine; secret redaction in exports"},
+    {"framework": "HIPAA", "control": "164.312(b)", "name": "Audit controls", "evidence": "Redacted audit log export with provenance per call"},
+    {"framework": "HIPAA", "control": "164.312(e)(1)", "name": "Transmission security", "evidence": "Runs locally, logs stay on the machine; secret redaction in exports"},
 ]
 def compliance_mapping(audit):
     return {"controls": COMPLIANCE_MAP, "findings": {"blocked": audit["stats"]["block"],
@@ -293,6 +293,83 @@ def alert(audit, webhook_url):
                                  headers={"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=5)"""
 
+# --- policy versions, roles, live tail, printable report ---
+import time as _time
+def policy_version(policy):
+    """Short fingerprint + label so a report can say which policy produced it."""
+    canon = json.dumps(policy, sort_keys=True, default=str)
+    return {"version": (policy or {}).get("version", "unversioned"),
+            "hash": hashlib.sha256(canon.encode()).hexdigest()[:12]}
+
+def diff_policies(old, new):
+    """Plain list of changes between two policies. For review before rollout."""
+    old, new = old or {}, new or {}
+    changes = []
+    ot, nt = old.get("tools") or {}, new.get("tools") or {}
+    for tool in sorted(set(ot) | set(nt)):
+        if ot.get(tool) != nt.get(tool):
+            changes.append(f"tool {tool}: {ot.get(tool, '-')} -> {nt.get(tool, '-')}")
+    for k in ("default_action","max_cost_per_call_usd","max_cost_per_run_usd","max_calls_per_run",
+              "allowed_scopes","block_untrusted_destructive","redact_secrets","version"):
+        if old.get(k) != new.get(k):
+            changes.append(f"{k}: {old.get(k)} -> {new.get(k)}")
+    return changes
+
+ROLES = {  # who may do what when a team shares one policy
+    "viewer":   {"audit", "view_report"},
+    "operator": {"audit", "view_report", "approve", "export_summary"},
+    "admin":    {"audit", "view_report", "approve", "export_summary",
+                 "edit_policy", "export_policy", "export_audit", "manage_roles"},
+}
+def can(role, action):
+    return action in ROLES.get(role, set())
+
+def tail_audit(path, follow=False, poll=0.5, limit=None):
+    """Yield audit entries from a JSONL file; follow=True keeps watching (live tail)."""
+    seen, out = 0, 0
+    while True:
+        try:
+            with open(path) as f: lines = f.readlines()
+        except FileNotFoundError:
+            lines = []
+        for line in lines[seen:]:
+            line = line.strip()
+            if not line: continue
+            try: entry = json.loads(line)
+            except ValueError: continue
+            yield entry; out += 1
+            if limit and out >= limit: return
+        seen = len(lines)
+        if not follow: return
+        _time.sleep(poll)
+
+def report_html(audit, premium=False):
+    """One self-contained HTML page. Print it / save as PDF from the browser."""
+    import html as _h
+    rep = report(audit, premium=premium); r = rep["risk"]
+    rows = ""
+    if premium:
+        for x in audit["results"]:
+            rows += (f"<tr><td>{x['index']}</td><td>{_h.escape(x['tool'])}</td>"
+                     f"<td class='{x['verdict']}'>{x['verdict']}</td>"
+                     f"<td>{_h.escape('; '.join(x['reasons']))}</td>"
+                     f"<td>{_h.escape(str(x.get('provenance','')))}</td></tr>")
+        rows = ("<table><tr><th>#</th><th>tool</th><th>verdict</th><th>why</th>"
+                f"<th>where it came from</th></tr>{rows}</table>")
+    pv = policy_version(audit.get("policy") or {})
+    return f"""<!doctype html><meta charset=utf-8><title>mcp-guard report</title>
+<style>body{{font:15px/1.5 system-ui;margin:40px;max-width:820px;color:#222}}
+table{{border-collapse:collapse;width:100%}}td,th{{border-bottom:1px solid #ddd;padding:6px;text-align:left}}
+.block{{color:#b00020;font-weight:600}}.approve{{color:#9a6a00}}.allow{{color:#1c6b2a}}
+@media print{{button{{display:none}}}}</style>
+<h1>mcp-guard report</h1>
+<p>{_h.escape(rep['summary'])}</p>
+<p>Policy {pv['version']} ({pv['hash']}). Spend counted: ${rep['spend_usd']}.</p>
+{rows}
+<p><small>Rules, not a model - this says what the policy did, not that the agent is safe.</small></p>
+<button onclick="print()">Print / save as PDF</button>"""
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="mcpguard", description="Audit MCP/agent tool calls against a permission policy. Local only.")
     p.add_argument("file", nargs="?", help="JSON file: list of calls, or {calls:[], policy:{}}")
@@ -304,19 +381,34 @@ def main(argv=None):
     p.add_argument("--export-policy", action="store_true", help="print policy JSON (premium)")
     p.add_argument("--format", choices=["auto","json","jsonl","csv"], default="auto", help="input format (OpenAI/LangChain traces auto-detected in JSON)")
     p.add_argument("--compliance", action="store_true", help="SOC2/HIPAA control mapping in report (premium)")
+    p.add_argument("--diff-policy", help="second policy JSON; print changes vs --policy and exit")
+    p.add_argument("--tail", help="print audit JSONL entries (proxy log); with --follow keeps watching")
+    p.add_argument("--follow", action="store_true", help="live tail")
+    p.add_argument("--html-report", action="store_true", help="printable HTML report (print to PDF); full rows premium")
+    p.add_argument("--role", choices=list(ROLES), help="team role for this run (premium)")
     p.add_argument("--webhook-snippet", choices=["slack","generic"], help="print alert snippet and exit")
     a = p.parse_args(argv)
     if a.webhook_snippet: print(webhook_snippet(a.webhook_snippet)); return 0
+    if a.tail:
+        for e in tail_audit(a.tail, follow=a.follow):
+            print(f"{e.get('ts','')} {e.get('final_verdict', e.get('verdict','?')):8} {e.get('tool','')} - {'; '.join(e.get('reasons',[]))}", flush=True)
+        return 0
     premium = verify_licence(a.licence) if a.licence else False
     if a.licence and not premium:
         print("Invalid licence key.", file=sys.stderr); return 2
     policy = json.load(open(a.policy)) if a.policy else None
+    if a.diff_policy:
+        def _merged(x): return {**DEFAULT_POLICY, **x, "tools": {**DEFAULT_POLICY["tools"], **(x.get("tools") or {})}}
+        for c in diff_policies(_merged(policy or {}), _merged(json.load(open(a.diff_policy)))): print(c)
+        return 0
+    if a.role and not premium:
+        print("Team roles are premium. One-time, no monthly fee.", file=sys.stderr); return 3
     if a.template:
-        if not premium: print("Templates pack is premium. Unlock once — no monthly fee.",file=sys.stderr); return 3
+        if not premium: print("Templates pack is premium. One-time, no monthly fee.",file=sys.stderr); return 3
         policy={**TEMPLATES[a.template],**(policy or {})}
     if a.export_policy:
         if not premium:
-            print("Policy export is a premium feature. Unlock once — no monthly fee.", file=sys.stderr); return 3
+            print("Policy export is a premium feature. One-time, no monthly fee.", file=sys.stderr); return 3
         print(json.dumps({**DEFAULT_POLICY, **(policy or {})}, indent=2)); return 0
     if a.sample:
         calls = SAMPLES[a.sample]
@@ -331,7 +423,9 @@ def main(argv=None):
         print(str(e), file=sys.stderr); return 3
     rep = report(out, premium=premium)
     if a.compliance and not premium:
-        print("Compliance mapping is premium. Unlock once — no monthly fee.", file=sys.stderr); return 3
+        print("Compliance mapping is premium. One-time, no monthly fee.", file=sys.stderr); return 3
+    if a.html_report:
+        print(report_html(out, premium=premium)); return 1 if out["stats"]["block"] else 0
     print(json.dumps(rep if (a.report or a.compliance) else out, indent=2))
     return 1 if out["stats"]["block"] else 0
 
