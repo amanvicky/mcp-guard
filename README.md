@@ -8,7 +8,7 @@ MCP Guard is a local permission proxy + audit vault for AI agent / MCP tool call
 
 | | Free | Premium |
 |---|---|---|
-| Price | $0 | **$199 once, own forever** |
+| Price | Free | One-time, own forever |
 | Audits | 100 calls / audit | Unlimited |
 | Policy engine (allow/approve/block, $ caps, rate caps, scopes) | ✅ | ✅ |
 | Attack samples + dashboard | ✅ | ✅ |

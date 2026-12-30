@@ -46,7 +46,7 @@ def verify_licence(key):
 def evaluate(calls, policy=None, premium=False):
     policy = {**deepcopy(DEFAULT_POLICY), **(policy or {})}
     if not premium and len(calls) > FREE_CALL_LIMIT:
-        raise ValueError(f"Free tier limit is {FREE_CALL_LIMIT} calls per audit. Premium unlocks unlimited audits ($199 one-time).")
+        raise ValueError(f"Free tier limit is {FREE_CALL_LIMIT} calls per audit. Premium unlocks unlimited audits.")
     results, spend = [], 0.0
     for i, call in enumerate(calls):
         tool = str(call.get("tool", "unknown"))
@@ -108,7 +108,7 @@ def main(argv=None):
     p.add_argument("file", nargs="?", help="JSON file: list of calls, or {calls:[], policy:{}}")
     p.add_argument("--sample", choices=list(SAMPLES), help="run a built-in sample")
     p.add_argument("--policy", help="policy JSON file")
-    p.add_argument("--licence", help="premium licence key (one-time, $199)")
+    p.add_argument("--licence", help="premium licence key (one-time)")
     p.add_argument("--export-policy", action="store_true", help="print policy JSON (premium)")
     a = p.parse_args(argv)
     premium = verify_licence(a.licence) if a.licence else False
@@ -117,7 +117,7 @@ def main(argv=None):
     policy = json.load(open(a.policy)) if a.policy else None
     if a.export_policy:
         if not premium:
-            print("Policy export is a premium feature. Unlock once for $199 — no monthly fee.", file=sys.stderr); return 3
+            print("Policy export is a premium feature. Unlock once — no monthly fee.", file=sys.stderr); return 3
         print(json.dumps({**DEFAULT_POLICY, **(policy or {})}, indent=2)); return 0
     if a.sample:
         calls = SAMPLES[a.sample]

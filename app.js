@@ -33,13 +33,13 @@ function evaluate(calls,p){let spend=0;return calls.map((c,i)=>{const tool=Strin
  if(verdict!=="block")spend+=cost;
  return{index:i,tool,verdict,reasons,cost_usd:cost,source,scope:c.scope||null,args:redact(c.args||{}),provenance:c.provenance||source};});}
 $("run").onclick=()=>{let calls;try{const d=JSON.parse($("input").value);calls=Array.isArray(d)?d:d.calls;}catch(e){$("results").innerHTML="<p>Invalid JSON: "+e.message+"</p>";return;}
- if(!premium&&calls.length>FREE_LIMIT){$("results").innerHTML=`<p>🔒 Free tier: ${FREE_LIMIT} calls/audit. <a href="#upgrade">Premium $199 once</a> unlocks unlimited.</p>`;return;}
+ if(!premium&&calls.length>FREE_LIMIT){$("results").innerHTML=`<p>🔒 Free tier: ${FREE_LIMIT} calls/audit. <a href="#upgrade">Premium one-time</a> unlocks unlimited.</p>`;return;}
  const p=policy(),results=evaluate(calls,p),stats={allow:0,approve:0,block:0};results.forEach(r=>stats[r.verdict]++);
  lastAudit={results,stats,policy:p,exported_at:new Date().toISOString()};
  $("stats").innerHTML=`<div class="stat">✅ ${stats.allow} allow</div><div class="stat">✋ ${stats.approve} approve</div><div class="stat">⛔ ${stats.block} block</div>`;
  $("results").innerHTML=results.map(r=>`<div class="card ${r.verdict}"><b>${r.verdict.toUpperCase()}</b> <code>${r.tool}</code> · source: ${r.source} · provenance: ${r.provenance}<br>${r.reasons.join("; ")}<br><code>${JSON.stringify(r.args)}</code></div>`).join("");};
 function download(name,obj){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:"application/json"}));a.download=name;a.click();}
-function gate(fn){if(!premium){document.getElementById("upgrade").scrollIntoView({behavior:"smooth"});$("licenceMsg").textContent="🔒 Premium feature — $199 once, no monthly fee.";return;}fn();}
+function gate(fn){if(!premium){document.getElementById("upgrade").scrollIntoView({behavior:"smooth"});$("licenceMsg").textContent="🔒 Premium feature — one-time, no monthly fee.";return;}fn();}
 $("exportPolicy").onclick=()=>gate(()=>download("mcp-guard-policy.json",policy()));
 $("exportAudit").onclick=()=>gate(()=>lastAudit?download("mcp-guard-audit.json",lastAudit):alert("Run an audit first"));
 $("activate").onclick=async()=>{const key=$("licence").value.trim().toUpperCase();
