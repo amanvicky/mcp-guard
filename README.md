@@ -15,7 +15,9 @@ audit/report/compliance/incident outputs with secrets redacted, a
 test report (150 tests, run them yourself), a bench report with
 its caveats stated, security notes, and answers to the hard
 questions. Start at `evidence/README.md`, or regenerate the lot
-with `python3 evidence/build_evidence.py`.
+with `python3 evidence/build_evidence.py`. Checks you can run
+in 30 seconds (checksums, SBOM, coverage, privacy grep, raw
+comparison data) are in `evidence/trust/`.
 
 ![How it sits in the path](evidence/how-it-works.svg)
 
