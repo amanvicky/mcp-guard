@@ -79,7 +79,7 @@ def verify_licence(key):
 def evaluate(calls, policy=None, premium=False):
     policy = {**deepcopy(DEFAULT_POLICY), **(policy or {})}
     if not premium and len(calls) > FREE_CALL_LIMIT:
-        raise ValueError(f"Free tier limit is {FREE_CALL_LIMIT} calls per audit. Premium removes that limit.")
+        raise ValueError(f"Free tier limit is {FREE_CALL_LIMIT} calls per audit. Premium is $49 one-time and removes that limit. Email elugam.labs@gmail.com for payment instructions (UPI settles to bank); activate the licence key with --licence.")
     results, spend = [], 0.0
     budgets = policy.get("budgets") or {}
     budget_spend = {}
@@ -477,7 +477,7 @@ def report_summary(audit, lang="en"):
 
 def export_audit(audit, fmt="json", premium=False):
     if fmt == "cef":
-        if not premium: raise PermissionError("SIEM export is premium. One-time, no monthly fee.")
+        if not premium: raise PermissionError("SIEM export is premium: $49 one-time, no monthly fee. Email elugam.labs@gmail.com for payment instructions (UPI settles to bank); activate with --licence.")
         return export_siem(audit, "cef")
     if fmt == "jsonl":
         return export_siem(audit, "jsonl")

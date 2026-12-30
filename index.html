@@ -234,7 +234,7 @@
 <tr><td>Policy tests in CI with badge, markdown / Obsidian report</td><td>yes</td><td>yes</td></tr>
 <tr><td>Search across saved audits, saved views, command palette (Ctrl/⌘+K)</td><td>yes</td><td>yes</td></tr>
 <tr><td>Approval queue phone view</td><td>yes</td><td>yes</td></tr></table>
-<p>One-time payment, no subscription. Paste the key here, or pass it to the CLI with --licence.</p>
+<p>One-time payment, no subscription. <button id="showUpgradePrice" type="button">See premium price and how to buy</button></p><p>Paste the key here, or pass it to the CLI with --licence.</p>
 <label>Licence key <input id="licence" placeholder="MCPG-XXXX-XXXX-XXXX-LIFE"></label><button id="activate" class="primary">Activate premium</button><p id="licenceMsg"></p></section>
 
 <section id="install"><h2>Install</h2>
@@ -262,6 +262,7 @@ docker compose up</pre>
 </main><footer><p>Rules, not a model. It blocks what your policy says to block.</p>
 <p><button id="demo2" class="primary">Run the refund sample again</button> <a class="btn" href="#install">Install</a> <a class="btn" href="#upgrade">Premium, one-time</a></p></footer>
 
+<dialog id="upgradeModal" aria-labelledby="upgradeTitle"><div id="upgradeModalBody"></div><form method="dialog"><button>Close</button></form></dialog>
 <div id="palette" hidden role="dialog" aria-modal="true" aria-label="Command palette">
 <div class="palette-box"><label>Jump to... <input id="paletteInput" placeholder="monitor, blast, export, install..." autocomplete="off"></label>
 <ul id="paletteList"></ul>

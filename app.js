@@ -38,7 +38,9 @@ function setTier(){$("tier").textContent=premium?"PREMIUM · LIFETIME":"FREE TIE
 function loadSample(n){$("input").value=JSON.stringify(SAMPLES[n],null,2);} loadSample("injection-refund");
 document.querySelectorAll("[data-sample]").forEach(b=>b.onclick=()=>loadSample(b.dataset.sample));
 $("file").onchange=async e=>{if(e.target.files[0])$("input").value=await e.target.files[0].text();};
-function gate(fn){if(!premium){document.getElementById("upgrade").scrollIntoView({behavior:"smooth"});$("licenceMsg").textContent="Premium feature — one-time, no monthly fee.";return;}fn();}
+function showUpgrade(reason){const m=$("upgradeModal");$("upgradeModalBody").innerHTML=`<h2 id="upgradeTitle">Premium — $49 one-time</h2><p>${reason||"You hit a premium feature."}</p><p>Pay once, no subscription. Email <a href="mailto:elugam.labs@gmail.com?subject=mcp-guard%20premium">elugam.labs@gmail.com</a> and we will send payment instructions. UPI payment settles to our bank account. After payment is confirmed, you get a licence key — paste it in the Premium section on this page, or pass it to the CLI with <code>--licence</code>, to activate premium.</p>`;if(m.showModal)m.showModal();else m.setAttribute("open","");}
+function gate(fn){if(!premium){showUpgrade("Premium feature — one-time, no monthly fee.");$("licenceMsg").textContent="Premium feature — one-time, no monthly fee.";return;}fn();}
+document.addEventListener("click",e=>{if(e.target.id==="showUpgradePrice")showUpgrade("Premium removes the free limit and adds reporting and team features.");});
 document.querySelectorAll("[data-template]").forEach(b=>b.onclick=()=>gate(()=>{const t=TEMPLATES[b.dataset.template];
  $("capCall").value=t.capCall;$("capRun").value=t.capRun;$("capRate").value=t.capRate;$("scopes").value=t.scopes;
  Object.entries(t.tools).forEach(([tool,v])=>{const el=$("tool-"+tool);if(el)el.value=v;});}));
@@ -87,7 +89,7 @@ function render(){if(!lastAudit)return;const q=($("search").value||"").toLowerCa
  $("results").innerHTML=Object.entries(groups).map(([g,rs])=>`<div class="grouphead">${groupBy}: ${g} (${rs.length})</div>`+rs.map(card).join("")).join("")||"<p class=\"empty\">No calls match those filters. Clear the search or pick All verdicts.</p>";}
 ["search","filter","filterSource","filterUser","sortBy","groupBy","showQuiet"].forEach(id=>{$(id).addEventListener("input",render);$(id).addEventListener("change",render);});
 function runAudit(){let calls;try{calls=parseInput($("input").value);}catch(e){$("results").innerHTML="<p>Could not parse input (JSON / JSONL / CSV / OpenAI / LangChain): "+e.message+"</p>";return;}
- if(!premium&&calls.length>FREE_LIMIT){$("results").innerHTML=`<p>Free tier: ${FREE_LIMIT} calls/audit. <a href="#upgrade">Premium one-time</a> removes the limit.</p>`;return;}
+ if(!premium&&calls.length>FREE_LIMIT){$("results").innerHTML=`<p>Free tier: ${FREE_LIMIT} calls/audit. <a href="#upgrade">Premium one-time</a> removes the limit.</p>`;showUpgrade(`Free tier is ${FREE_LIMIT} calls per audit. Premium removes that limit.`);return;}
  const p=policy(),results=evaluate(calls,p),stats={allow:0,approve:0,block:0};results.forEach(r=>stats[r.verdict]++);
  const risk=riskOf(results,stats);
  const anomalies=detectAnomalies(calls,p);anomalies.forEach(a=>{(results[a.index].anomalies=results[a.index].anomalies||[]).push(a.type);});
