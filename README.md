@@ -1,10 +1,13 @@
 # mcp-guard
 
 [![tests](https://github.com/amanvicky/mcp-guard/actions/workflows/tests.yml/badge.svg)](https://github.com/amanvicky/mcp-guard/actions)
+[![Listed on mcpservers.org](https://img.shields.io/badge/listed%20on-mcpservers.org-blue)](https://mcpservers.org/servers/amanvicky/mcp-guard)
 
 Small local tool I made after watching an agent follow instructions buried in an email. It checks tool calls before they run: allow, ask a human, or block. Nothing is sent anywhere - the page and the CLI both run on your machine.
 
 Demo: https://amanvicky.github.io/mcp-guard/ (try the refund sample first)
+
+Listed on mcpservers.org: https://mcpservers.org/servers/amanvicky/mcp-guard
 
 
 ## Evidence
